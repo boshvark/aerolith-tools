@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Submits today's words from a Mac and updates the daily lists right away.
+
+Write words (lowercase is fine) in Draft.txt at the top of the repo, using the
+same format as the iPhone/iPad Shortcut: missed words, a "--" line, then extra
+review words. Then run:
+
+  aerolith-submit            submit Draft.txt, process, commit, push, sync
+  aerolith-submit FILE       submit FILE instead of Draft.txt
+  aerolith-submit --check    only check the draft for mistakes
+  aerolith-submit --reveal   also show the updated lists in Finder
+
+With an empty draft it just syncs (and processes anything left in inbox/).
+After a successful push the draft is emptied; its old contents are kept in
+.Draft.last.txt in case you need them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import socket
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aerolith  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DRAFT = "Draft.txt"
+LAST_DRAFT = ".Draft.last.txt"
+
+
+def fail(message: str) -> int:
+    print("aerolith-submit: " + message, file=sys.stderr)
+    return 1
+
+
+def check_repo_is_safe_to_reset(repo: str) -> None:
+    """commit_and_push hard-resets to origin; refuse if that would lose work."""
+    if not aerolith.git(repo, "remote", check=False):
+        raise aerolith.GitError(
+            "no 'origin' remote; see README.md for first-time setup")
+    if aerolith.git(repo, "status", "--porcelain"):
+        raise aerolith.GitError(
+            "the repo has uncommitted changes or new files; commit or remove "
+            "them first (git status)")
+    branch = aerolith.current_branch(repo)
+    aerolith.git(repo, "fetch", "--quiet", "origin", branch)
+    if aerolith.git(repo, "rev-list", "origin/%s..HEAD" % branch):
+        raise aerolith.GitError(
+            "the repo has local commits that aren't pushed; push them first")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__.split("\n", 2)[2])
+    parser.add_argument("file", nargs="?", help="draft file (default: %s)"
+                        % DRAFT)
+    parser.add_argument("--check", action="store_true",
+                        help="only check the draft; don't submit")
+    parser.add_argument("--reveal", action="store_true",
+                        help="show the updated lists in Finder")
+    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    draft = args.file or os.path.join(args.repo, DRAFT)
+    if args.file and not os.path.exists(draft):
+        return fail("file not found: %s" % draft)
+    text = ""
+    if os.path.exists(draft):
+        with open(draft, encoding="utf-8") as f:
+            text = f.read()
+
+    has_words = False
+    if text.strip():
+        try:
+            submission = aerolith.parse_submission(text, os.path.basename(draft))
+        except aerolith.SubmissionError as e:
+            return fail("fix this in the draft, then try again:\n  %s" % e)
+        has_words = bool(submission.missed or submission.review)
+        if args.check:
+            print("OK: %d missed, %d extra review words"
+                  % (len(submission.missed), len(submission.review)))
+            return 0
+    elif args.check:
+        print("The draft is empty.")
+        return 0
+
+    now = datetime.datetime.now()
+    inbox_name = "%s-mac-%s.txt" % (
+        now.strftime("%Y%m%d-%H%M%S"),
+        socket.gethostname().split(".")[0].lower() or "unknown")
+    # Prepend today's local date; a #date typed in the draft comes later and
+    # therefore wins.
+    submission_text = "#date %s\n%s" % (now.date().isoformat(), text)
+
+    results = []
+
+    def prepare() -> bool:
+        if has_words:
+            path = os.path.join(args.repo, aerolith.INBOX_DIR, inbox_name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(submission_text)
+        results.append(aerolith.process_inbox(args.repo))
+        return bool(results[-1].processed)
+
+    try:
+        check_repo_is_safe_to_reset(args.repo)
+        message = "Submit words from %s" % socket.gethostname().split(".")[0]
+        aerolith.commit_and_push(args.repo, message, prepare)
+    except aerolith.GitError as e:
+        return fail(str(e) + "\nYour draft was not changed.")
+
+    if has_words:
+        with open(os.path.join(args.repo, LAST_DRAFT), "w",
+                  encoding="utf-8") as f:
+            f.write(text)
+        with open(draft, encoding="utf-8") as f:
+            unchanged = f.read() == text
+        if unchanged:
+            open(draft, "w").close()
+        else:
+            print("NOTE: the draft changed while submitting, so it was not "
+                  "emptied. Remove the words that were already sent.",
+                  file=sys.stderr)
+
+    result = results[-1] if results else None
+    if result is None or not result.lists:
+        print("Up to date; nothing to submit.")
+    else:
+        print("Updated lists:")
+        for rel, count in sorted(result.lists.items()):
+            print("  %4d words  %s" % (count, os.path.join(args.repo, rel)))
+        if args.reveal and sys.platform == "darwin":
+            subprocess.call(["open", "-R"] + [
+                os.path.join(args.repo, rel) for rel in sorted(result.lists)])
+    for error in (result.errors if result else []):
+        print("WARNING: left in inbox/ because it couldn't be read: " + error,
+              file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

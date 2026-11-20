@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Imports daily lists from the old Google Drive layout into this repo.
+
+Run it on the Mac that has the old files, giving one or more old
+AEROLITH_DIR directories. The lexicon is taken from the directory name above
+"Aerolith" (or --lexicon):
+
+  import-legacy ~/Drive/Personal/Scrabble/Study/CSW24/Aerolith \\
+                ~/Drive/Personal/Scrabble/Study/NWL23/Aerolith
+
+Old file                                                New file
+Missed/Daily/Pass1/Aerolith-Missed-Daily-Pass1-DATE.txt  Missed list for DATE
+Missed/Daily/Review/Aerolith-Missed-Daily-Review-DATE.txt  Review list for DATE
+
+Files are copied exactly as they are. Nothing is written unless you pass
+--apply; without it you get a preview. Existing files are never overwritten:
+an identical file is skipped, a different one is reported as a conflict.
+Afterwards, commit and push the new files yourself (see the summary).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import aerolith  # noqa: E402
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SOURCES = (
+    ("Missed", os.path.join("Missed", "Daily", "Pass1"),
+     re.compile(r"Aerolith-Missed-Daily-Pass1-(\d{4}-\d{2}-\d{2})\.txt")),
+    ("Review", os.path.join("Missed", "Daily", "Review"),
+     re.compile(r"Aerolith-Missed-Daily-Review-(\d{4}-\d{2}-\d{2})\.txt")),
+)
+
+
+def lexicon_from_path(path: str) -> str:
+    parts = os.path.normpath(os.path.abspath(path)).split(os.sep)
+    if len(parts) >= 2 and parts[-1] == "Aerolith" and parts[-2]:
+        return parts[-2]
+    raise ValueError("can't tell the lexicon from %s (expected .../<LEXICON>/"
+                     "Aerolith); pass --lexicon" % path)
+
+
+def same_contents(a: str, b: str) -> bool:
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        return fa.read() == fb.read()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n")[0],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=__doc__.split("\n", 2)[2])
+    parser.add_argument("dirs", nargs="+", metavar="AEROLITH_DIR")
+    parser.add_argument("--lexicon", help="lexicon for all given directories")
+    parser.add_argument("--apply", action="store_true",
+                        help="write files (default: preview only)")
+    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    counts = {"new": 0, "same": 0, "conflict": 0, "ignored": 0}
+    for source_dir in args.dirs:
+        try:
+            lexicon = aerolith.parse_lexicon(
+                args.lexicon or lexicon_from_path(source_dir))
+        except ValueError as e:
+            print("ERROR:", e, file=sys.stderr)
+            return 1
+        if not os.path.isdir(source_dir):
+            print("ERROR: not a directory: %s" % source_dir, file=sys.stderr)
+            return 1
+        print("== %s (%s)" % (source_dir, lexicon))
+        for kind, subdir, pattern in SOURCES:
+            old_dir = os.path.join(source_dir, subdir)
+            if not os.path.isdir(old_dir):
+                print("   (no %s directory)" % subdir)
+                continue
+            for name in sorted(os.listdir(old_dir)):
+                old = os.path.join(old_dir, name)
+                match = pattern.fullmatch(name)
+                if not match:
+                    if not name.startswith("."):
+                        print("   ignored   %s" % old)
+                        counts["ignored"] += 1
+                    continue
+                rel = aerolith.list_path(lexicon, kind, match.group(1))
+                new = os.path.join(args.repo, rel)
+                if os.path.exists(new):
+                    if same_contents(old, new):
+                        counts["same"] += 1
+                    else:
+                        print("   CONFLICT  %s differs from %s (left alone)"
+                              % (rel, old))
+                        counts["conflict"] += 1
+                    continue
+                print("   %s %s" % ("new      " if args.apply else
+                                    "would add", rel))
+                counts["new"] += 1
+                if args.apply:
+                    os.makedirs(os.path.dirname(new), exist_ok=True)
+                    shutil.copyfile(old, new)
+
+    print()
+    print("%d %s, %d already imported, %d conflicts, %d other files ignored."
+          % (counts["new"], "added" if args.apply else "to add",
+             counts["same"], counts["conflict"], counts["ignored"]))
+    if counts["new"] and not args.apply:
+        print("This was a preview. Run again with --apply to copy the files.")
+    elif counts["new"]:
+        print("Now commit and push them:\n"
+              "  git -C %s add Aerolith && git -C %s commit -m 'Import old "
+              "lists' && git -C %s push" % ((args.repo,) * 3))
+    return 1 if counts["conflict"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
