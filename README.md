@@ -29,10 +29,10 @@ qaid, xu           several words on one line is fine
 oxazepam           below the "--" line: hard words I got right
 ```
 
--   Words stay in the order typed. Repeats are dropped, keeping the first.
--   Review gets the missed words first, then the words after the `--` line.
--   If you send more words for the same day, they are added to the end of that
-    day's lists.
+-   Each list is sorted by length, then alphabetically, without repeats.
+-   Review gets the missed words plus the words after the `--` line.
+-   If you send more words for the same day, they are merged into that day's
+    lists.
 -   `#lexicon` and `#date` can go anywhere and are not case-sensitive. iOS
     turning `--` into `—` is fine.
 -   If a submission has a mistake (a typo like `#lexcon`, a digit in a word,
@@ -166,7 +166,8 @@ git add Aerolith && git commit -m 'Import old lists' && git push
 ```
 
 The importer reads `Missed/Daily/Pass1` (into Missed) and
-`Missed/Daily/Review` (into Review) and copies the files exactly as they are.
+`Missed/Daily/Review` (into Review). It uppercases and sorts each list the same
+way as new lists, but doesn't merge old Pass1 words into Review.
 It ignores other lists such as `Pass2` and `Add`, and never overwrites a file
 that is already in the repo.
 

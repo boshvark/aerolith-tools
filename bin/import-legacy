@@ -12,9 +12,12 @@ Old file                                                New file
 Missed/Daily/Pass1/Aerolith-Missed-Daily-Pass1-DATE.txt  Missed list for DATE
 Missed/Daily/Review/Aerolith-Missed-Daily-Review-DATE.txt  Review list for DATE
 
-Files are copied exactly as they are. Nothing is written unless you pass
+Each list is copied with its words uppercased, repeats and blank lines
+removed, and sorted by length and then alphabetically, like new lists. Old
+Review lists are not merged with Pass1. Nothing is written unless you pass
 --apply; without it you get a preview. Existing files are never overwritten:
-an identical file is skipped, a different one is reported as a conflict.
+one with the same words is skipped, a different one is reported as a
+conflict.
 Afterwards, commit and push the new files yourself (see the summary).
 """
 
@@ -23,8 +26,8 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import sys
+from typing import List
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import aerolith  # noqa: E402
@@ -46,9 +49,9 @@ def lexicon_from_path(path: str) -> str:
                      "Aerolith); pass --lexicon" % path)
 
 
-def same_contents(a: str, b: str) -> bool:
-    with open(a, "rb") as fa, open(b, "rb") as fb:
-        return fa.read() == fb.read()
+def read_old_list(path: str) -> List[str]:
+    """Words of an old list, uppercased and sorted like new lists."""
+    return aerolith.sort_words([w.upper() for w in aerolith.read_words(path)])
 
 
 def main() -> int:
@@ -90,8 +93,13 @@ def main() -> int:
                     continue
                 rel = aerolith.list_path(lexicon, kind, match.group(1))
                 new = os.path.join(args.repo, rel)
+                words = read_old_list(old)
+                odd = [w for w in words if not re.fullmatch(r"[A-Z]+", w)]
+                if odd:
+                    print("   WARNING   %s has entries that aren't plain words:"
+                          " %s" % (old, ", ".join(odd[:5])))
                 if os.path.exists(new):
-                    if same_contents(old, new):
+                    if aerolith.read_words(new) == words:
                         counts["same"] += 1
                     else:
                         print("   CONFLICT  %s differs from %s (left alone)"
@@ -102,8 +110,7 @@ def main() -> int:
                                     "would add", rel))
                 counts["new"] += 1
                 if args.apply:
-                    os.makedirs(os.path.dirname(new), exist_ok=True)
-                    shutil.copyfile(old, new)
+                    aerolith.write_words(new, words)
 
     print()
     print("%d %s, %d already imported, %d conflicts, %d other files ignored."

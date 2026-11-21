@@ -91,6 +91,22 @@ class EmptySubmissionTest(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(repo, "inbox/1.txt")))
 
 
+class SortTest(unittest.TestCase):
+
+    def test_sorted_by_length_then_alphabetically_without_repeats(self):
+        self.assertEqual(
+            aerolith.sort_words(["ZAX", "QAID", "AA", "ZA", "ZAX", "AB", "QI"]),
+            ["AA", "AB", "QI", "ZA", "ZAX", "QAID"])
+
+    def test_existing_unsorted_list_is_resorted_on_merge(self):
+        with tempfile.TemporaryDirectory() as repo:
+            write(os.path.join(repo, M), "QAID\nZAX\n")
+            write(os.path.join(repo, "inbox", "1.txt"),
+                  "#date 2026-11-20\nza\n")
+            aerolith.process_inbox(repo)
+            self.assertEqual(read(os.path.join(repo, M)), "ZA\nZAX\nQAID\n")
+
+
 class PathAndConfigTest(unittest.TestCase):
 
     def test_list_path(self):
@@ -134,19 +150,19 @@ class ProcessInboxTest(unittest.TestCase):
         self.assertEqual(result.processed, ["inbox/1.txt"])
         self.assertEqual(result.errors, [])
         self.assertEqual(read(os.path.join(self.repo, M)), "ZAX\nQAID\n")
-        self.assertEqual(read(os.path.join(self.repo, R)), "ZAX\nQAID\nAA\n")
+        self.assertEqual(read(os.path.join(self.repo, R)), "AA\nZAX\nQAID\n")
         self.assertEqual(result.lists, {M: 2, R: 3})
         self.assertEqual(os.listdir(os.path.join(self.repo, "inbox")),
                          [".gitkeep"])
 
-    def test_appends_in_submission_order_across_files(self):
+    def test_merges_files_sorted(self):
         self.inbox("20261120-090000-b.txt", "#date 2026-11-20\nqaid\n--\nxu\n")
         self.inbox("20261120-080000-a.txt", "#date 2026-11-20\nzax\n")
         self.inbox("20261120-100000-c.txt", "#date 2026-11-20\n--\nzax\naa\n")
         aerolith.process_inbox(self.repo)
         self.assertEqual(read(os.path.join(self.repo, M)), "ZAX\nQAID\n")
         self.assertEqual(read(os.path.join(self.repo, R)),
-                         "ZAX\nQAID\nXU\nAA\n")
+                         "AA\nXU\nZAX\nQAID\n")
 
     def test_review_only_submission_does_not_create_missed(self):
         self.inbox("1.txt", "#date 2026-11-20\n--\naa\n")
@@ -248,7 +264,7 @@ class EndToEndTest(unittest.TestCase):
         out = self.submit().stdout
         self.assertIn("Updated lists", out)
         self.assertEqual(self.remote_file(M).stdout, "ZAX")
-        self.assertEqual(self.remote_file(R).stdout, "ZAX\nAA")
+        self.assertEqual(self.remote_file(R).stdout, "AA\nZAX")
         self.assertEqual(read(os.path.join(self.mac, "Draft.txt")), "")
         self.assertIn("zax", read(os.path.join(self.mac, ".Draft.last.txt")))
         self.assertEqual(read(os.path.join(self.mac, M)), "ZAX\n")
@@ -297,7 +313,7 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(read(os.path.join(self.mac, "config")),
                          "lexicon=NWL23\n")
 
-    def test_phone_then_action_then_mac_merge_in_order(self):
+    def test_phone_then_action_then_mac_merge(self):
         self.phone_submit("20261120-080000-phone.txt",
                           "#date 2026-11-20\nzax\n\u2014\nxu\n")
         run(os.path.join(self.action, "bin", "process-inbox"), "--push",
@@ -307,7 +323,7 @@ class EndToEndTest(unittest.TestCase):
               "#date 2026-11-20\nqaid\n--\naa\n")
         self.submit()
         self.assertEqual(self.remote_file(M).stdout, "ZAX\nQAID")
-        self.assertEqual(self.remote_file(R).stdout, "ZAX\nXU\nQAID\nAA")
+        self.assertEqual(self.remote_file(R).stdout, "AA\nXU\nZAX\nQAID")
 
     def test_mac_also_processes_pending_phone_submission(self):
         # E.g. the Action hasn't run yet: the Mac picks up the phone file too.
@@ -341,7 +357,7 @@ class EndToEndTest(unittest.TestCase):
         finally:
             aerolith.git = real_git
         self.assertTrue(pushed)
-        self.assertEqual(self.remote_file(M).stdout, "ZAX\nQAID\nAA")
+        self.assertEqual(self.remote_file(M).stdout, "AA\nZAX\nQAID")
 
     def test_wordless_phone_file_on_fresh_repo_fails_cleanly(self):
         self.phone_submit("1.txt", "#date 2026-11-20\n")
@@ -432,7 +448,17 @@ class ImportLegacyTest(unittest.TestCase):
         self.assertIn("ignored", out)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "Aerolith")))
 
-    def test_apply_copies_exactly_and_is_idempotent(self):
+    def test_apply_sorts_uppercases_and_dedupes(self):
+        old = os.path.join(self.old, "Missed", "Daily", "Pass1",
+                           "Aerolith-Missed-Daily-Pass1-2026-11-21.txt")
+        write(old, "qaid\nZAX\n\nAA\nZAX\n")
+        self.importer(self.old, "--apply")
+        new = aerolith.list_path("CSW24", "Missed", "2026-11-21")
+        self.assertEqual(read(os.path.join(self.repo, new)), "AA\nZAX\nQAID\n")
+        # The old file itself is never modified.
+        self.assertEqual(read(old), "qaid\nZAX\n\nAA\nZAX\n")
+
+    def test_apply_is_idempotent(self):
         self.importer(self.old, "--apply")
         self.assertEqual(read(os.path.join(self.repo, M)), "ZAX\nQAID\n")
         self.assertEqual(read(os.path.join(self.repo, R)), "AA\n")

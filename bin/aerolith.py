@@ -17,6 +17,9 @@ the last value wins (clients prepend a #date, which a typed #date overrides).
 A line may hold several words separated by spaces or commas. The separator is
 any line made only of dashes, including the en/em dashes that iOS Smart
 Punctuation substitutes for "--".
+
+Each daily list is kept without repeats, sorted by length and then
+alphabetically; later submissions for the same day are merged in.
 """
 
 from __future__ import annotations
@@ -125,15 +128,9 @@ def parse_submission(text: str, source: str = "<submission>") -> Submission:
     return Submission(missed, review, lexicon, date)
 
 
-def dedupe(words: List[str]) -> List[str]:
-    """Removes repeats, keeping the first occurrence and the original order."""
-    seen = set()
-    result = []
-    for word in words:
-        if word not in seen:
-            seen.add(word)
-            result.append(word)
-    return result
+def sort_words(words: List[str]) -> List[str]:
+    """Removes repeats and sorts by length, then alphabetically."""
+    return sorted(set(words), key=lambda word: (len(word), word))
 
 
 def list_path(lexicon: str, kind: str, date: str) -> str:
@@ -235,7 +232,7 @@ def process_inbox(repo: str,
                 continue
             rel_list = list_path(lexicon, kind, date)
             list_file = os.path.join(repo, rel_list)
-            words = dedupe(read_words(list_file) + new_words)
+            words = sort_words(read_words(list_file) + new_words)
             write_words(list_file, words)
             lists[rel_list] = len(words)
         os.remove(path)
