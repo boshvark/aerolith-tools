@@ -100,6 +100,10 @@ In the Shortcuts app, create a new shortcut named **Send to Aerolith** and add
 these actions in order. To insert a variable, tap a blue placeholder (or tap
 the field and choose **Select Variable**).
 
+The dates are inserted as the *Current Date* variable, formatted in place: after
+inserting *Current Date* into a text field, tap it, set **Date Format** to
+**Custom**, and type the format string. There are no Format Date actions.
+
 1.  Open the shortcut's settings (the **ⓘ** button) and turn on **Show in Share
     Sheet**. Then, at the top of the editor, set **Receive** to **Text** only,
     and **If there's no input** to **Get Clipboard**.
@@ -107,19 +111,14 @@ the field and choose **Select Variable**).
     -   **Show Alert**: `Nothing to send`.
     -   **Stop This Shortcut**.
 3.  **End If**.
-4.  **Format Date**: Date = *Current Date*, Format = **Custom**, format string
-    `yyyy-MM-dd`.
-5.  **Set Variable**: name `Today`, value *Formatted Date* (from step 4).
-6.  **Format Date**: Date = *Current Date*, Format = **Custom**, format string
-    `yyyyMMdd-HHmmss`.
-7.  **Set Variable**: name `Stamp`, value *Formatted Date* (from step 6).
-8.  **Text**: on the first line type `#date ` and insert *Today*. On the second
-    line insert *Shortcut Input*.
-9.  **Base64 Encode** *Text*. Tap the arrow and set **Line Breaks** to
+4.  **Text**: on the first line type `#date ` and insert *Current Date*, with
+    custom format `yyyy-MM-dd`. On the second line insert *Shortcut Input*.
+5.  **Base64 Encode** *Text*. Tap the arrow and set **Line Breaks** to
     **None**.
-10. **Get Contents of URL**:
+6.  **Get Contents of URL**:
     -   URL: `https://api.github.com/repos/boshvark/word-study/contents/inbox/`
-        then *Stamp*, then `-ios.txt`.
+        then *Current Date* with custom format `yyyyMMdd-HHmmss`, then
+        `-ios.txt`.
     -   Method: **PUT**.
     -   Headers:
         -   `Authorization`: `Bearer ` followed by your token.
@@ -127,14 +126,14 @@ the field and choose **Select Variable**).
     -   Request Body: **JSON**, with two **Text** fields:
         -   `message`: `Submit words from iOS`.
         -   `content`: *Base64 Encoded*.
-11. **Get Dictionary Value**: Get **Value** for key `content.name` in
+7.  **Get Dictionary Value**: Get **Value** for key `content.name` in
     *Contents of URL*.
-12. **If** *Dictionary Value* **has any value**:
+8.  **If** *Dictionary Value* **has any value**:
     -   **Show Notification**: `Sent to Aerolith ✓`.
-13. **Otherwise**:
+9.  **Otherwise**:
     -   **Show Alert** (or **Quick Look**) *Contents of URL*, so you can see
         GitHub's error message.
-14. **End If**.
+10. **End If**.
 
 Test it by copying a word, running the Shortcut, and checking that the
 Action ran (on GitHub, the repo's **Actions** tab) and created today's
