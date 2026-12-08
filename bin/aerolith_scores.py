@@ -622,8 +622,8 @@ def _get_sheets_access_token() -> str:
         from google.oauth2 import service_account
     except ImportError as exc:
         raise RuntimeError(
-            "google-auth is required for direct Google Sheets syncing. "
-            "Install it with: pip install google-auth"
+            "google-auth and requests are required for direct Google Sheets syncing. "
+            "Install them with: pip install google-auth requests"
         ) from exc
 
     sa_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
