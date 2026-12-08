@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""CLI for fetching Aerolith daily challenge scores and syncing to Google Sheets."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+
+# Ensure sibling modules in bin/ are importable when invoked from any directory.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import aerolith_scores as scores
+
+
+def _log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def _cmd_backfill(args: argparse.Namespace) -> int:
+    password = os.environ.get("AEROLITH_PASSWORD")
+    if not password:
+        password = getpass.getpass(f"Aerolith password for {args.username}: ")
+    if not password:
+        _log("Error: password cannot be empty.")
+        return 1
+
+    lexicons = tuple(args.lexicons)
+    fetched = scores.fetch_backfill(
+        username=args.username,
+        password=password,
+        lexicons=lexicons,
+        enrich=not args.no_enrich,
+        max_workers=args.workers,
+        progress=_log,
+    )
+
+    if args.output:
+        scores.save_json(fetched, args.output)
+        _log(f"Saved backfill data to {args.output}.")
+
+    if args.sheet_id:
+        scores.sync_to_google_sheet(
+            spreadsheet_id=args.sheet_id,
+            fetched=fetched,
+            dry_run=args.dry_run,
+            progress=_log,
+        )
+
+    if not args.output and not args.sheet_id:
+        for lex, entries in fetched.items():
+            print(f"{lex}: {len(entries)} entries")
+    return 0
+
+
+def _cmd_sync(args: argparse.Namespace) -> int:
+    lexicons = tuple(args.lexicons)
+    fetched = scores.fetch_recent(
+        username=args.username,
+        days=args.days,
+        lexicons=lexicons,
+        max_workers=args.workers,
+        progress=_log,
+    )
+
+    if args.output:
+        scores.save_json(fetched, args.output)
+        _log(f"Saved recent data to {args.output}.")
+
+    if args.sheet_id:
+        scores.sync_to_google_sheet(
+            spreadsheet_id=args.sheet_id,
+            fetched=fetched,
+            dry_run=args.dry_run,
+            progress=_log,
+        )
+
+    if not args.output and not args.sheet_id:
+        for lex, entries in fetched.items():
+            print(f"{lex}: {len(entries)} recent entries")
+            for entry in entries:
+                print(
+                    f"  {entry.date} | {entry.challenge} | "
+                    f"{entry.score}/{entry.max_score} ({entry.correct_pct:.1%}) | "
+                    f"E={entry.errors} T={entry.time_remaining}s "
+                    f"Rank={entry.rank}/{entry.players} {entry.medal}".rstrip()
+                )
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Fetch Aerolith daily challenge scores and sync to Google Sheets."
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    backfill = sub.add_parser(
+        "backfill",
+        help="Fetch full historical scores via authenticated stats API.",
+    )
+    backfill.add_argument("--username", required=True, help="Aerolith username.")
+    backfill.add_argument(
+        "--lexicons",
+        nargs="+",
+        choices=list(scores.LEXICON_FAMILIES.keys()),
+        default=["NWL", "CSW"],
+        help="Lexicon families to fetch.",
+    )
+    backfill.add_argument(
+        "--no-enrich",
+        action="store_true",
+        help="Skip fetching errors/rank/medals from public leaderboards.",
+    )
+    backfill.add_argument("--output", help="Write fetched scores to this JSON file.")
+    backfill.add_argument("--sheet-id", help="Google Spreadsheet ID to update.")
+    backfill.add_argument("--dry-run", action="store_true", help="Do not write to Sheets.")
+    backfill.add_argument("--workers", type=int, default=4, help="Concurrent HTTP workers.")
+    backfill.set_defaults(func=_cmd_backfill)
+
+    sync = sub.add_parser(
+        "sync",
+        help="Fetch recent scores without authentication via public leaderboards.",
+    )
+    sync.add_argument("--username", required=True, help="Aerolith username.")
+    sync.add_argument(
+        "--days",
+        type=int,
+        default=7,
+        help="Rolling lookback window in days (default: 7).",
+    )
+    sync.add_argument(
+        "--lexicons",
+        nargs="+",
+        choices=list(scores.LEXICON_FAMILIES.keys()),
+        default=["NWL", "CSW"],
+        help="Lexicon families to fetch.",
+    )
+    sync.add_argument("--output", help="Write fetched scores to this JSON file.")
+    sync.add_argument("--sheet-id", help="Google Spreadsheet ID to update.")
+    sync.add_argument("--dry-run", action="store_true", help="Do not write to Sheets.")
+    sync.add_argument("--workers", type=int, default=4, help="Concurrent HTTP workers.")
+    sync.set_defaults(func=_cmd_sync)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return args.func(args)
+    except scores.AerolithAuthError as exc:
+        _log(f"Authentication error: {exc}")
+        return 2
+    except KeyboardInterrupt:
+        _log("Interrupted.")
+        return 130
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
