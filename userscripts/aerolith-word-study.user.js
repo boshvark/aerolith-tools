@@ -353,6 +353,12 @@
   }
 
   // Watch for the Show Solutions modal opening or updating after a quiz.
+  if (window.__wsAerolithEnsureExportBar) {
+    window.__wsAerolithEnsureExportBar();
+    return;
+  }
+  window.__wsAerolithEnsureExportBar = ensureExportBar;
+
   let scheduled = false;
   const observer = new MutationObserver(() => {
     if (scheduled) {

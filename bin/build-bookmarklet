@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Build a single-line bookmarklet and drag-to-install page from the userscript."""
+
+from __future__ import annotations
+
+import html
+import os
+import urllib.parse
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+USERSCRIPT_PATH = os.path.join(REPO_ROOT, "userscripts", "aerolith-word-study.user.js")
+BOOKMARKLET_TXT_PATH = os.path.join(REPO_ROOT, "userscripts", "bookmarklet.txt")
+INSTALL_HTML_PATH = os.path.join(REPO_ROOT, "userscripts", "install-bookmarklet.html")
+
+
+def build_bookmarklet_code(source: str) -> str:
+    """Strips full-line comments and extra indentation for a compact bookmarklet."""
+    lines = []
+    for raw in source.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        lines.append(stripped)
+    return "\n".join(lines)
+
+
+def build_bookmarklet_url(source: str) -> str:
+    """Returns a javascript: bookmarklet URL for the given userscript source."""
+    compact = build_bookmarklet_code(source)
+    return "javascript:" + urllib.parse.quote(compact, safe="();{},.:=!?+-*/_'\"" )
+
+
+def build_install_html(bookmarklet_url: str) -> str:
+    """Builds a minimal local HTML page with a draggable bookmarklet link."""
+    escaped_href = html.escape(bookmarklet_url, quote=True)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Install Aerolith -&gt; word-study Bookmarklet</title>
+  <style>
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 640px;
+      margin: 48px auto;
+      padding: 0 20px;
+      line-height: 1.5;
+      color: #1f2937;
+    }}
+    a.bookmarklet {{
+      display: inline-block;
+      margin: 16px 0;
+      padding: 10px 18px;
+      background: #1e3f73;
+      color: #ffffff;
+      text-decoration: none;
+      border-radius: 6px;
+      font-weight: 600;
+    }}
+    code {{
+      background: #f3f4f6;
+      padding: 2px 5px;
+      border-radius: 4px;
+    }}
+  </style>
+</head>
+<body>
+  <h1>Aerolith &rarr; word-study Bookmarklet</h1>
+  <p>Drag this button onto your browser's bookmarks bar:</p>
+  <p><a class="bookmarklet" href="{escaped_href}">Aerolith &rarr; word-study</a></p>
+  <p>
+    Then open <code>aerolith.org/wordwalls/</code> and click the bookmark once per
+    tab session (before or after opening <strong>Show Solutions</strong>). It will
+    inject the <strong>Copy for word-study</strong> and <strong>Send to GitHub</strong>
+    buttons and keep them updated for subsequent quizzes until you reload the tab.
+  </p>
+</body>
+</html>
+"""
+
+
+def main() -> int:
+    with open(USERSCRIPT_PATH, "r", encoding="utf-8") as handle:
+        source = handle.read()
+
+    bookmarklet_url = build_bookmarklet_url(source)
+    with open(BOOKMARKLET_TXT_PATH, "w", encoding="utf-8") as handle:
+        handle.write(bookmarklet_url + "\n")
+
+    with open(INSTALL_HTML_PATH, "w", encoding="utf-8") as handle:
+        handle.write(build_install_html(bookmarklet_url))
+
+    print(f"Wrote {BOOKMARKLET_TXT_PATH} ({len(bookmarklet_url)} chars).")
+    print(f"Wrote {INSTALL_HTML_PATH}.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

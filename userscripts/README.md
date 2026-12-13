@@ -26,6 +26,13 @@ The script only reads the rendered `table.solutions-table` after a quiz ends and
 3. Create an iCloud Drive folder (for example, `iCloud Drive/Userscripts`) and point the **Userscripts** app on each device to that same folder.
 4. Copy `aerolith-word-study.user.js` into that iCloud Drive folder.
 
+## Setup: Bookmarklet (no extensions required — great for work computers)
+
+1. Open [`install-bookmarklet.html`](install-bookmarklet.html) in your browser and drag the **Aerolith → word-study** button onto your bookmarks bar (or manually create a bookmark whose URL is the contents of [`bookmarklet.txt`](bookmarklet.txt)).
+2. Open `aerolith.org/wordwalls/` and click the bookmark once per tab session (either before or after opening **Show Solutions**). It injects the exact same **Copy for word-study** and **Send to GitHub** buttons and stays active for subsequent quizzes until you reload the page.
+
+*(After editing `aerolith-word-study.user.js`, regenerate the bookmarklet files with `bin/build-bookmarklet`.)*
+
 ## Using "Send to GitHub"
 
-The first time you click **Send to GitHub** on a browser, it prompts for your fine-grained GitHub personal access token for `boshvark/word-study` (**Contents: Read and write** — the same token type described in the main [README](../README.md)) and saves it in that browser's `localStorage` for `aerolith.org`. Click **GitHub token** in the Show Solutions bar anytime to update or clear it.
+The first time you click **Send to GitHub** on a browser, it prompts for your fine-grained GitHub personal access token for `boshvark/word-study` (**Contents: Read and write** — the same token type described in the main [README](../README.md)) and saves it in that browser's `localStorage` for `aerolith.org`. Click **GitHub token** in the Show Solutions bar anytime to update or clear it. On a work computer where you'd rather not store a personal GitHub token in the browser, just use **Copy for word-study**.
