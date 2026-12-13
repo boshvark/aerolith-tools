@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      1.3.0
-// @description  Extract missed, CSW-only (#), high-difficulty (>=80), and manually marked Review words from Aerolith's Show Solutions modal and copy or send them to boshvark/word-study.
+// @version      2.0.0
+// @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
 // @grant        none
@@ -177,12 +177,39 @@
     return groups;
   }
 
-  // Toggle an alphagram's manual Review mark and immediately refresh the UI.
+  // Return true if every word in the group is already included in Missed.
+  function isGroupFullyMissed(group) {
+    if (group.words.length === 0) {
+      return false;
+    }
+    const hasAnyWordDanger = group.words.some((item) => item.wordDanger);
+    const isManuallyMarkedMissed = group.alphaDanger && !hasAnyWordDanger;
+    if (isManuallyMarkedMissed) {
+      return true;
+    }
+    return group.words.every((item) => item.wordDanger);
+  }
+
+  // Toggle a single alphagram's manual Review mark and refresh the UI.
   function toggleManualReview(alphagram) {
     if (manualReviewAlphagrams.has(alphagram)) {
       manualReviewAlphagrams.delete(alphagram);
     } else {
       manualReviewAlphagrams.add(alphagram);
+    }
+    ensureExportBar();
+  }
+
+  // Toggle a category of alphagrams in manualReviewAlphagrams (all on, or all off if already on).
+  function toggleCategoryReview(alphagrams) {
+    if (alphagrams.length === 0) {
+      return;
+    }
+    const allMarked = alphagrams.every((alpha) => manualReviewAlphagrams.has(alpha));
+    if (allMarked) {
+      alphagrams.forEach((alpha) => manualReviewAlphagrams.delete(alpha));
+    } else {
+      alphagrams.forEach((alpha) => manualReviewAlphagrams.add(alpha));
     }
     ensureExportBar();
   }
@@ -255,7 +282,7 @@
     });
   }
 
-  // Extract missed and extra review words from parsed alphagram groups.
+  // Extract only Missed words and explicitly marked Review words.
   function extractWordsFromGroups(groups) {
     const missed = [];
     const missedSet = new Set();
@@ -267,18 +294,16 @@
       // If the alphagram is red with no red words, the user clicked "Mark missed".
       const hasAnyWordDanger = group.words.some((item) => item.wordDanger);
       const isManuallyMarkedMissed = group.alphaDanger && !hasAnyWordDanger;
-      const isHighDifficulty =
-        group.difficulty !== null && group.difficulty >= DIFFICULTY_THRESHOLD;
       const isManuallyMarkedReview = manualReviewAlphagrams.has(group.alphagram);
 
       group.words.forEach((item) => {
-        if (item.wordDanger || group.alphaWarning || isManuallyMarkedMissed) {
+        if (item.wordDanger || isManuallyMarkedMissed) {
           if (!missedSet.has(item.word)) {
             missedSet.add(item.word);
             missed.push(item.word);
           }
         }
-        if (item.hasCswHash || isHighDifficulty || isManuallyMarkedReview) {
+        if (isManuallyMarkedReview) {
           if (!reviewCandidateSet.has(item.word)) {
             reviewCandidateSet.add(item.word);
             reviewCandidates.push(item.word);
@@ -433,7 +458,7 @@
       .filter((item) => item.button !== null);
 
     if (targets.length === 0) {
-      statusSpan.className = 'small text-body-secondary ms-1';
+      statusSpan.className = 'small text-body-secondary ms-1 ws-status';
       statusSpan.textContent = 'No incorrect (yellow) alphagrams to mark.';
       return;
     }
@@ -443,12 +468,13 @@
     try {
       for (let idx = 0; idx < targets.length; idx += 1) {
         const target = targets[idx];
-        statusSpan.className = 'small text-body-secondary ms-1';
+        statusSpan.className = 'small text-body-secondary ms-1 ws-status';
         statusSpan.textContent = `Marking ${idx + 1}/${targets.length} incorrect as missed…`;
         target.button.click();
         const ok = await waitForMarkedMissed(target.alphaCell, 4000);
         if (ok) {
           markedCount += 1;
+          manualReviewAlphagrams.delete(target.alphagram);
         }
       }
     } finally {
@@ -464,6 +490,27 @@
           : 'small text-warning ms-1 ws-status';
       liveStatus.textContent = `Marked ${markedCount}/${targets.length} incorrect as missed ✓`;
     }
+  }
+
+  // Create a toggle button for marking or unmarking a category of alphagrams for Review.
+  function makeCategoryReviewButton(label, alphagrams, tooltip) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const allMarked =
+      alphagrams.length > 0 &&
+      alphagrams.every((alpha) => manualReviewAlphagrams.has(alpha));
+    btn.className = allMarked
+      ? 'btn btn-sm btn-warning'
+      : 'btn btn-sm btn-outline-secondary';
+    btn.textContent = allMarked
+      ? `✓ ${label} (${alphagrams.length})`
+      : `+ ${label} (${alphagrams.length})`;
+    btn.disabled = alphagrams.length === 0;
+    btn.title = tooltip;
+    btn.addEventListener('click', () => {
+      toggleCategoryReview(alphagrams);
+    });
+    return btn;
   }
 
   // Build and inject the word-study action bar into the Show Solutions modal.
@@ -493,11 +540,37 @@
     const { date: dateStr } = detectChallengeDate();
     const lexicon = detectLexicon(modal);
     const totalCount = missed.length + reviewOnly.length;
-    const incorrectCount = groups.filter(
+
+    const incorrectMissedCount = groups.filter(
       (group) => group.alphaWarning && !group.alphaDanger && findMarkMissedButton(group) !== null,
     ).length;
+    const incorrectReviewAlphas = groups
+      .filter((group) => group.alphaWarning && !group.alphaDanger && !isGroupFullyMissed(group))
+      .map((group) => group.alphagram);
+    const cswReviewAlphas = groups
+      .filter((group) => !isGroupFullyMissed(group) && group.words.some((w) => w.hasCswHash))
+      .map((group) => group.alphagram);
+    const highDiffReviewAlphas = groups
+      .filter(
+        (group) =>
+          !isGroupFullyMissed(group) &&
+          group.difficulty !== null &&
+          group.difficulty >= DIFFICULTY_THRESHOLD,
+      )
+      .map((group) => group.alphagram);
+
     const manualKey = Array.from(manualReviewAlphagrams).sort().join(',');
-    const signature = `${dateStr}|${lexicon || ''}|${incorrectCount}|${manualKey}|${missed.join(',')}|${reviewOnly.join(',')}`;
+    const signature = [
+      dateStr,
+      lexicon || '',
+      incorrectMissedCount,
+      incorrectReviewAlphas.join(','),
+      cswReviewAlphas.join(','),
+      highDiffReviewAlphas.join(','),
+      manualKey,
+      missed.join(','),
+      reviewOnly.join(','),
+    ].join('|');
 
     const existing = modal.querySelector(`.${BAR_CLASS}`);
     if (existing && existing.dataset.signature === signature) {
@@ -512,7 +585,11 @@
     barRow.dataset.signature = signature;
 
     const col = document.createElement('div');
-    col.className = 'col-lg-12 d-flex align-items-center gap-2 flex-wrap mb-3';
+    col.className = 'col-lg-12 d-flex flex-column gap-2 mb-3';
+
+    // Row 1: Primary export actions and status.
+    const primaryRow = document.createElement('div');
+    primaryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
@@ -526,14 +603,6 @@
     sendBtn.textContent = 'Send to GitHub';
     sendBtn.disabled = totalCount === 0;
 
-    const markIncorrectBtn = document.createElement('button');
-    markIncorrectBtn.type = 'button';
-    markIncorrectBtn.className = 'btn btn-sm btn-outline-danger';
-    markIncorrectBtn.textContent = `Mark incorrect as missed (${incorrectCount})`;
-    markIncorrectBtn.disabled = incorrectCount === 0;
-    markIncorrectBtn.title =
-      'Marks every yellow (wrong-guess) alphagram as missed in Aerolith.';
-
     const tokenBtn = document.createElement('button');
     tokenBtn.type = 'button';
     tokenBtn.className = 'btn btn-sm btn-link text-body-secondary p-0 ms-1';
@@ -546,10 +615,47 @@
     statusSpan.textContent =
       totalCount === 0 ? `${metaLabel} · No missed or review words.` : metaLabel;
 
-    markIncorrectBtn.addEventListener('click', async () => {
-      markIncorrectBtn.disabled = true;
+    primaryRow.appendChild(copyBtn);
+    primaryRow.appendChild(sendBtn);
+    primaryRow.appendChild(tokenBtn);
+    primaryRow.appendChild(statusSpan);
+
+    // Row 2: Explicit category marking buttons.
+    const categoryRow = document.createElement('div');
+    categoryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
+
+    const markIncorrectMissedBtn = document.createElement('button');
+    markIncorrectMissedBtn.type = 'button';
+    markIncorrectMissedBtn.className = 'btn btn-sm btn-outline-danger';
+    markIncorrectMissedBtn.textContent = `Mark incorrect as missed (${incorrectMissedCount})`;
+    markIncorrectMissedBtn.disabled = incorrectMissedCount === 0;
+    markIncorrectMissedBtn.title =
+      'Marks every yellow (wrong-guess) alphagram as missed in Aerolith.';
+    markIncorrectMissedBtn.addEventListener('click', async () => {
+      markIncorrectMissedBtn.disabled = true;
       await markIncorrectAsMissed(table, statusSpan);
     });
+
+    const incorrectReviewBtn = makeCategoryReviewButton(
+      'Incorrect to Review',
+      incorrectReviewAlphas,
+      'Toggle all yellow (wrong-guess) alphagrams for Review.',
+    );
+    const cswReviewBtn = makeCategoryReviewButton(
+      'CSW (#) to Review',
+      cswReviewAlphas,
+      'Toggle all alphagrams containing CSW-only (#) words for Review.',
+    );
+    const highDiffReviewBtn = makeCategoryReviewButton(
+      `Diff ≥${DIFFICULTY_THRESHOLD} to Review`,
+      highDiffReviewAlphas,
+      `Toggle all alphagrams with difficulty ≥ ${DIFFICULTY_THRESHOLD} for Review.`,
+    );
+
+    categoryRow.appendChild(markIncorrectMissedBtn);
+    categoryRow.appendChild(incorrectReviewBtn);
+    categoryRow.appendChild(cswReviewBtn);
+    categoryRow.appendChild(highDiffReviewBtn);
 
     copyBtn.addEventListener('click', async () => {
       const current = extractWordsFromGroups(parseTableGroups(table));
@@ -566,7 +672,7 @@
         currentLexicon,
       );
       await copyToClipboard(text);
-      statusSpan.className = 'small text-success ms-1';
+      statusSpan.className = 'small text-success ms-1 ws-status';
       statusSpan.textContent = `Copied ${current.missed.length} missed + ${current.reviewOnly.length} review (${currentDate}).`;
     });
 
@@ -580,7 +686,7 @@
       }
       const token = getOrPromptToken(false);
       if (!token) {
-        statusSpan.className = 'small text-warning ms-1';
+        statusSpan.className = 'small text-warning ms-1 ws-status';
         statusSpan.textContent = 'GitHub token required.';
         return;
       }
@@ -591,15 +697,15 @@
         currentLexicon,
       );
       sendBtn.disabled = true;
-      statusSpan.className = 'small text-body-secondary ms-1';
+      statusSpan.className = 'small text-body-secondary ms-1 ws-status';
       statusSpan.textContent = 'Sending to GitHub…';
       try {
         await sendToGitHub(text, token);
-        statusSpan.className = 'small text-success ms-1';
+        statusSpan.className = 'small text-success ms-1 ws-status';
         statusSpan.textContent = `Sent to word-study (${current.missed.length} missed, ${current.reviewOnly.length} review, ${currentDate}) ✓`;
       } catch (err) {
         sendBtn.disabled = false;
-        statusSpan.className = 'small text-danger ms-1';
+        statusSpan.className = 'small text-danger ms-1 ws-status';
         statusSpan.textContent = `Send failed: ${err.message}`;
       }
     });
@@ -609,15 +715,12 @@
       if (result === null) {
         return;
       }
-      statusSpan.className = 'small text-body-secondary ms-1';
+      statusSpan.className = 'small text-body-secondary ms-1 ws-status';
       statusSpan.textContent = result ? 'GitHub token saved.' : 'GitHub token cleared.';
     });
 
-    col.appendChild(copyBtn);
-    col.appendChild(sendBtn);
-    col.appendChild(markIncorrectBtn);
-    col.appendChild(tokenBtn);
-    col.appendChild(statusSpan);
+    col.appendChild(primaryRow);
+    col.appendChild(categoryRow);
     barRow.appendChild(col);
 
     tableRow.parentElement.insertBefore(barRow, tableRow);

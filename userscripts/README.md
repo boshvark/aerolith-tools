@@ -7,12 +7,12 @@
 - **Date & Lexicon:** Reads the daily challenge date (`YYYY-MM-DD`) and lexicon from Aerolith's list-name bar (e.g., `CSW24 Today's 7s - 2026-12-11`), falling back to today's local date for custom/undated lists.
 - **Missed** (above `--`):
   - Words whose Word cell has a red background (`table-danger` — unsolved words only, excluding solved anagrams of a partially missed alphagram).
-  - Words whose Alphagram cell has a yellow background (`table-warning` — wrong guess).
-  - Words you manually mark missed via Aerolith's **Actions → Mark missed in this list** (the counts update live as soon as you mark them).
+  - Words manually marked missed via Aerolith's **Actions → Mark missed in this list** or the **Mark incorrect as missed** button.
 - **Review** (below `--`, excluding words already in Missed since `word-study` merges Missed into Review automatically):
-  - Words marked with `#` (CSW-only).
-  - Words whose alphagram has a **Difficulty rating ≥ 80** (applied to every anagram of that alphagram).
-  - Words you manually mark for Review (highlighted in orange) by either **clicking the Alphagram cell** (1-click toggle) or choosing **Mark for Review / Remove from Review** in Aerolith's **Actions** dropdown menu.
+  - **Only** alphagrams explicitly marked for Review (highlighted in orange) via:
+    - **1-click toggle** on any Alphagram cell,
+    - **Actions → Mark for Review / Remove from Review**, or
+    - The quick-toggle category buttons: **+ Incorrect to Review**, **+ CSW (#) to Review**, and **+ Diff ≥80 to Review**.
 
 The script only reads the rendered `table.solutions-table` after a quiz ends and never interacts with active gameplay.
 
