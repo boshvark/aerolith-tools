@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      2.0.0
+// @version      2.1.0
 // @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -14,6 +14,15 @@
 
   const GITHUB_OWNER = 'boshvark';
   const GITHUB_REPO = 'word-study';
+  const DEFAULT_LEXICON = 'CSW24';
+  const LEXICON_NAME_TO_ID = {
+    NWL23: 24,
+    CSW24: 25,
+    FRA24: 23,
+    RD29: 27,
+    OSPS52: 29,
+    FISE2: 10,
+  };
   const DIFFICULTY_THRESHOLD = 80;
   const TOKEN_STORAGE_KEY = 'wordStudyGithubToken';
   const BAR_CLASS = 'ws-export-bar';
@@ -492,6 +501,103 @@
     }
   }
 
+  // Read a cookie value by name from document.cookie.
+  function getCookie(name) {
+    const prefix = `${name}=`;
+    const parts = document.cookie.split(';');
+    for (let idx = 0; idx < parts.length; idx += 1) {
+      const part = parts[idx].trim();
+      if (part.startsWith(prefix)) {
+        return decodeURIComponent(part.slice(prefix.length));
+      }
+    }
+    return '';
+  }
+
+  // Fetch the compiled daily Review .txt file from GitHub and upload it to Aerolith.
+  async function uploadReviewListToAerolith(dateStr, lexicon, token, statusSpan) {
+    const lex = (lexicon || DEFAULT_LEXICON).toUpperCase();
+    const lexId = LEXICON_NAME_TO_ID[lex];
+    if (!lexId) {
+      throw new Error(`Unsupported lexicon for Aerolith upload: ${lex}`);
+    }
+
+    const year = dateStr.slice(0, 4);
+    const filename = `${dateStr}-Aerolith-${lex}-Review-Daily.txt`;
+    const listName = `${dateStr}-Aerolith-${lex}-Review-Daily`;
+    const repoPath = `Aerolith/${lex}/Review/Daily/${year}/${filename}`;
+    const ghUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${repoPath}`;
+
+    statusSpan.className = 'small text-body-secondary ms-1 ws-status';
+    statusSpan.textContent = `Fetching ${filename} from GitHub…`;
+
+    const ghResp = await fetch(ghUrl, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github.raw+json',
+      },
+    });
+    if (ghResp.status === 404) {
+      throw new Error(
+        `No Review list on GitHub for ${dateStr} (${lex}) yet. Wait ~30s after Send to GitHub.`,
+      );
+    }
+    if (!ghResp.ok) {
+      throw new Error(`GitHub fetch failed (HTTP ${ghResp.status})`);
+    }
+    const fileText = await ghResp.text();
+    if (!fileText.trim()) {
+      throw new Error(`Review list ${filename} is empty.`);
+    }
+
+    const csrfToken = getCookie('csrftoken');
+    statusSpan.textContent = `Checking Aerolith saved lists for ${lex}…`;
+    const listsResp = await fetch(
+      `/base/api/saved_lists/?lexicon=${encodeURIComponent(lex)}`,
+      { credentials: 'same-origin' },
+    );
+    if (!listsResp.ok) {
+      throw new Error(`Could not read Aerolith saved lists (HTTP ${listsResp.status})`);
+    }
+    const listsData = await listsResp.json();
+    const existing = (listsData.lists || []).find((item) => item.name === listName);
+    if (existing) {
+      const started = Boolean(existing.goneThruOnce) || Number(existing.questionIndex || 0) > 0;
+      const prompt = started
+        ? `"${listName}" already exists in Aerolith and has study progress. Replace it and reset progress?`
+        : `"${listName}" already exists in Aerolith (unstarted). Replace it with the latest list from GitHub?`;
+      if (!window.confirm(prompt)) {
+        return { action: 'cancelled', listName };
+      }
+      statusSpan.textContent = `Replacing existing ${listName}…`;
+      const delResp = await fetch(`/base/api/saved_list/${existing.id}`, {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'X-CSRFToken': csrfToken },
+      });
+      if (!delResp.ok) {
+        throw new Error(`Could not delete existing list (HTTP ${delResp.status})`);
+      }
+    }
+
+    statusSpan.textContent = `Uploading ${listName} to Aerolith…`;
+    const formData = new FormData();
+    formData.append('lexicon', String(lexId));
+    formData.append('file', new File([fileText], filename, { type: 'text/plain' }));
+
+    const uploadResp = await fetch('/wordwalls/ajax_upload/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'X-CSRFToken': csrfToken },
+      body: formData,
+    });
+    if (!uploadResp.ok) {
+      const errBody = await uploadResp.text().catch(() => '');
+      throw new Error(`Aerolith upload failed (HTTP ${uploadResp.status}): ${errBody}`);
+    }
+    return { action: existing ? 'replaced' : 'uploaded', listName };
+  }
+
   // Create a toggle button for marking or unmarking a category of alphagrams for Review.
   function makeCategoryReviewButton(label, alphagrams, tooltip) {
     const btn = document.createElement('button');
@@ -603,6 +709,13 @@
     sendBtn.textContent = 'Send to GitHub';
     sendBtn.disabled = totalCount === 0;
 
+    const uploadAerolithBtn = document.createElement('button');
+    uploadAerolithBtn.type = 'button';
+    uploadAerolithBtn.className = 'btn btn-sm btn-outline-success';
+    uploadAerolithBtn.textContent = 'Upload Review list to Aerolith';
+    uploadAerolithBtn.title =
+      'Fetch this date\'s compiled Review .txt file from GitHub and save it under My Saved Lists in Aerolith.';
+
     const tokenBtn = document.createElement('button');
     tokenBtn.type = 'button';
     tokenBtn.className = 'btn btn-sm btn-link text-body-secondary p-0 ms-1';
@@ -617,6 +730,7 @@
 
     primaryRow.appendChild(copyBtn);
     primaryRow.appendChild(sendBtn);
+    primaryRow.appendChild(uploadAerolithBtn);
     primaryRow.appendChild(tokenBtn);
     primaryRow.appendChild(statusSpan);
 
@@ -707,6 +821,38 @@
         sendBtn.disabled = false;
         statusSpan.className = 'small text-danger ms-1 ws-status';
         statusSpan.textContent = `Send failed: ${err.message}`;
+      }
+    });
+
+    uploadAerolithBtn.addEventListener('click', async () => {
+      const token = getOrPromptToken(false);
+      if (!token) {
+        statusSpan.className = 'small text-warning ms-1 ws-status';
+        statusSpan.textContent = 'GitHub token required.';
+        return;
+      }
+      const currentDate = detectChallengeDate().date;
+      const currentLexicon = detectLexicon(modal);
+      uploadAerolithBtn.disabled = true;
+      try {
+        const result = await uploadReviewListToAerolith(
+          currentDate,
+          currentLexicon,
+          token,
+          statusSpan,
+        );
+        if (result.action === 'cancelled') {
+          statusSpan.className = 'small text-body-secondary ms-1 ws-status';
+          statusSpan.textContent = 'Upload cancelled.';
+        } else {
+          statusSpan.className = 'small text-success ms-1 ws-status';
+          statusSpan.textContent = `${result.action === 'replaced' ? 'Replaced' : 'Uploaded'} ${result.listName} in Aerolith ✓`;
+        }
+      } catch (err) {
+        statusSpan.className = 'small text-danger ms-1 ws-status';
+        statusSpan.textContent = `Upload failed: ${err.message}`;
+      } finally {
+        uploadAerolithBtn.disabled = false;
       }
     });
 

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Upload a daily Review or Missed word list to Aerolith's My Saved Lists."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import os
+import sys
+
+# Ensure sibling modules in bin/ are importable when invoked from any directory.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import aerolith
+import aerolith_scores as scores
+import aerolith_upload as uploader
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _log(message: str) -> None:
+    print(message, file=sys.stderr, flush=True)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Upload a daily word-study list to Aerolith's My Saved Lists."
+    )
+    parser.add_argument(
+        "--username",
+        default=os.environ.get("AEROLITH_USERNAME", "boshvark"),
+        help="Aerolith username (default: AEROLITH_USERNAME or boshvark).",
+    )
+    parser.add_argument(
+        "--date",
+        help="Quiz date in YYYY-MM-DD format (default: today in config timezone).",
+    )
+    parser.add_argument(
+        "--yesterday",
+        action="store_true",
+        help="Upload yesterday's list in the config timezone.",
+    )
+    parser.add_argument(
+        "--lexicon",
+        help="Lexicon to upload, e.g. CSW24 or NWL23 (default: config lexicon).",
+    )
+    parser.add_argument(
+        "--all-lexicons",
+        action="store_true",
+        help="Check both CSW24 and NWL23 and upload whichever files exist.",
+    )
+    parser.add_argument(
+        "--kind",
+        choices=["Review", "Missed"],
+        default="Review",
+        help="Which daily list to upload (default: Review).",
+    )
+    parser.add_argument(
+        "--file",
+        help="Explicit path to a .txt word list file to upload instead of date lookup.",
+    )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Replace an existing Aerolith saved list if it has not been started yet.",
+    )
+    parser.add_argument(
+        "--force-replace",
+        action="store_true",
+        help="Replace an existing Aerolith saved list even if already started.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print which list file(s) would be uploaded without contacting Aerolith.",
+    )
+    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    config = aerolith.read_config(args.repo)
+
+    targets: list[tuple[str, str]] = []
+    if args.file:
+        lexicon = (args.lexicon or config["lexicon"]).upper()
+        if not os.path.exists(args.file):
+            _log(f"Error: file not found: {args.file}")
+            return 1
+        targets.append((lexicon, args.file))
+    else:
+        try:
+            date_str = uploader.resolve_target_date(
+                args.date, args.yesterday, config["timezone"]
+            )
+        except ValueError as exc:
+            _log(f"Error: {exc}")
+            return 1
+
+        if args.all_lexicons:
+            lexicons = list(uploader.DEFAULT_ALL_LEXICONS)
+        else:
+            lexicons = [(args.lexicon or config["lexicon"]).upper()]
+
+        for lex in lexicons:
+            path = uploader.resolve_list_file(args.repo, lex, args.kind, date_str)
+            if os.path.exists(path):
+                targets.append((lex, path))
+            else:
+                _log(f"No {lex} {args.kind} list found for {date_str}; skipping.")
+
+    if not targets:
+        _log("Nothing to upload.")
+        return 0
+
+    if args.dry_run:
+        for lex, path in targets:
+            print(f"Would upload {path} to Aerolith ({lex}).")
+        return 0
+
+    password = os.environ.get("AEROLITH_PASSWORD")
+    if not password:
+        password = getpass.getpass(f"Aerolith password for {args.username}: ")
+    if not password:
+        _log("Error: password cannot be empty.")
+        return 1
+
+    try:
+        _log(f"Logging into Aerolith as {args.username}...")
+        opener = scores.login_aerolith(args.username, password)
+        for lex, path in targets:
+            uploader.upload_word_list_file(
+                opener=opener,
+                lexicon=lex,
+                file_path=path,
+                replace=args.replace,
+                force_replace=args.force_replace,
+                progress=_log,
+            )
+    except (scores.AerolithAuthError, uploader.UploadError) as exc:
+        _log(f"Error: {exc}")
+        return 1
+    except KeyboardInterrupt:
+        _log("Interrupted.")
+        return 130
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
