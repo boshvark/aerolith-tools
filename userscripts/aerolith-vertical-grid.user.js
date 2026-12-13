@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Aerolith Wordwalls Vertical Grid
 // @namespace    https://github.com/boshvark/word-study
-// @version      1.0.0
-// @description  Expand Aerolith's Wordwalls quiz grid vertically on narrow windows so all 50 questions stay visible.
+// @version      1.1.0
+// @description  Expand Aerolith's Wordwalls quiz grid vertically on narrow desktop/tablet windows so all 50 questions stay visible.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
 // @grant        none
@@ -16,8 +16,12 @@
   const QUESTION_HEIGHT = 30;
   const LEFT_MARGIN = 5;
   const TOP_MARGIN = 4;
+  const PHONE_BREAKPOINT = 768;
+  const MEDIUM_BREAKPOINT = 992;
   const WIDE_BREAKPOINT = 1200;
-  const SOURCE_COLS = 5;
+  // Reporting 1000px makes Aerolith render a 4x13 = 52 slot board (all 50 questions).
+  const SPOOF_WIDTH = 1000;
+  const SOURCE_COLS = 4;
   const MIN_NARROW_GRID_HEIGHT = 13;
   const TARGET_ON_SCREEN_QUESTIONS = 50;
   const VERTICAL_CHROME_PX = 220;
@@ -32,29 +36,27 @@
     return document.documentElement.clientWidth || window.innerWidth;
   }
 
-  // Report at least 1200px to Aerolith so React always renders all 50 questions at 1x scale.
+  // Only spoof window.innerWidth on narrow desktop/tablet windows (768px-991px).
+  // Leave phone viewports (< 768px) untouched so mobile modals and layouts stay intact.
   if (nativeInnerWidthDesc && nativeInnerWidthDesc.configurable) {
     Object.defineProperty(window, 'innerWidth', {
       configurable: true,
       get() {
-        return Math.max(getRealWindowWidth(), WIDE_BREAKPOINT);
+        const realWidth = getRealWindowWidth();
+        if (realWidth >= PHONE_BREAKPOINT && realWidth < MEDIUM_BREAKPOINT) {
+          return SPOOF_WIDTH;
+        }
+        return realWidth;
       },
     });
   }
 
   // Compute the desired grid dimensions from the real viewport width and height.
   function calculateTargetGrid(realWidth, realHeight) {
-    if (realWidth >= WIDE_BREAKPOINT) {
-      return { cols: SOURCE_COLS, rows: 10, reflow: false };
+    if (realWidth < PHONE_BREAKPOINT || realWidth >= MEDIUM_BREAKPOINT) {
+      return { cols: SOURCE_COLS, rows: MIN_NARROW_GRID_HEIGHT, reflow: false };
     }
-    let cols;
-    if (realWidth < 768) {
-      cols = Math.max(Math.floor(realWidth / QUESTION_WIDTH), 1);
-    } else if (realWidth < 992) {
-      cols = 3;
-    } else {
-      cols = 4;
-    }
+    const cols = 3;
     const targetRows = Math.ceil(TARGET_ON_SCREEN_QUESTIONS / cols);
     const availableRows = Math.floor((realHeight - VERTICAL_CHROME_PX) / QUESTION_HEIGHT);
     const rows = Math.max(MIN_NARROW_GRID_HEIGHT, Math.min(targetRows, availableRows));
@@ -76,7 +78,7 @@
     return null;
   }
 
-  // Reflow the 5x10 SVG tiles into the narrower, taller grid.
+  // Reflow the 4x13 SVG tiles into the 3x17 grid on 768px-991px viewports.
   function reflowBoard() {
     const found = findBoardSvg();
     if (!found) {
