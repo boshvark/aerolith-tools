@@ -248,6 +248,22 @@ class GitError(RuntimeError):
     pass
 
 
+def is_jj_repo(repo: str) -> bool:
+    """Returns True when the repository is a colocated Jujutsu repository."""
+    return os.path.isdir(os.path.join(repo, ".jj"))
+
+
+def jj(repo: str, *args: str, check: bool = True) -> str:
+    """Runs a jj command in repo and returns stripped stdout."""
+    proc = subprocess.run(["jj", "-R", repo] + list(args),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          universal_newlines=True)
+    if check and proc.returncode != 0:
+        raise GitError("jj %s failed:\n%s" % (" ".join(args),
+                                               proc.stderr.strip()))
+    return proc.stdout.strip()
+
+
 def git(repo: str, *args: str, check: bool = True) -> str:
     proc = subprocess.run(["git", "-C", repo] + list(args),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -259,10 +275,42 @@ def git(repo: str, *args: str, check: bool = True) -> str:
 
 
 def current_branch(repo: str) -> str:
+    if is_jj_repo(repo):
+        return "main"
     branch = git(repo, "rev-parse", "--abbrev-ref", "HEAD")
     if branch == "HEAD":
         raise GitError("not on a branch (detached HEAD); run: git checkout main")
     return branch
+
+
+def _commit_and_push_jj(repo: str, message: str,
+                        prepare: Callable[[], bool],
+                        attempts: int = 4) -> bool:
+    """Commits and pushes inbox/list updates using jj in a colocated repo."""
+    branch = current_branch(repo)
+    remote_rev = "%s@origin" % branch
+    for attempt in range(attempts):
+        jj(repo, "git", "fetch", "--remote", "origin")
+        jj(repo, "new", remote_rev)
+        if not prepare():
+            return False
+        paths = [p for p in (INBOX_DIR, LISTS_DIR)
+                 if os.path.exists(os.path.join(repo, p))]
+        if not paths or not jj(repo, "diff", "--summary", "--", *paths):
+            return False
+        jj(repo, "commit", "-m", message, "--", *paths)
+        jj(repo, "bookmark", "set", branch, "-r", "@-")
+        try:
+            jj(repo, "git", "push", "--bookmark", branch)
+            return True
+        except GitError:
+            # Abandon the unpushed attempt and reset the bookmark to origin.
+            jj(repo, "abandon", "@-", check=False)
+            jj(repo, "bookmark", "set", branch, "-r", remote_rev, check=False)
+            jj(repo, "new", remote_rev, check=False)
+            if attempt == attempts - 1:
+                raise
+    return False
 
 
 def commit_and_push(repo: str, message: str,
@@ -279,6 +327,8 @@ def commit_and_push(repo: str, message: str,
     untracked files under inbox/ or Aerolith/ worth keeping: this
     hard-resets to origin.
     """
+    if is_jj_repo(repo):
+        return _commit_and_push_jj(repo, message, prepare, attempts=attempts)
     branch = current_branch(repo)
     for attempt in range(attempts):
         git(repo, "fetch", "--quiet", "origin", branch)

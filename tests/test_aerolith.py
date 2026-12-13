@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -414,6 +415,31 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("qa1d", proc.stderr)
         self.assertEqual(self.remote_file(M).stdout, "ZAX")
         self.assertEqual(self.remote_file("inbox/2.txt").returncode, 0)
+
+    def test_colocated_jj_submit_and_guards(self):
+        if not shutil.which("jj"):
+            self.skipTest("jj is not installed")
+        run("jj", "git", "init", "--colocate", self.mac)
+        run("jj", "-R", self.mac, "bookmark", "track", "main@origin")
+
+        # Submitting a draft should succeed even though jj detaches Git HEAD.
+        write(os.path.join(self.mac, "Draft.txt"),
+              "#date 2026-11-20\nzax\n--\naa\n")
+        self.submit()
+        self.assertEqual(self.remote_file(M).stdout, "ZAX")
+        self.assertEqual(self.remote_file(R).stdout, "AA\nZAX")
+        self.assertEqual(read(os.path.join(self.mac, "Draft.txt")), "")
+
+        # Unpushed local jj commits should be refused without touching Draft.txt.
+        write(os.path.join(self.mac, "local.txt"), "hello\n")
+        run("jj", "-R", self.mac, "commit", "-m", "Add local test file.")
+        run("jj", "-R", self.mac, "bookmark", "set", "main", "-r", "@-")
+        write(os.path.join(self.mac, "Draft.txt"), "#date 2026-11-20\nqaid\n")
+        proc = self.submit(check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("aren't pushed", proc.stderr)
+        self.assertEqual(read(os.path.join(self.mac, "Draft.txt")),
+                         "#date 2026-11-20\nqaid\n")
 
 
 class ImportLegacyTest(unittest.TestCase):

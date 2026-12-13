@@ -38,7 +38,29 @@ def fail(message: str) -> int:
 
 
 def check_repo_is_safe_to_reset(repo: str) -> None:
-    """commit_and_push hard-resets to origin; refuse if that would lose work."""
+    """commit_and_push resets to origin; refuse if that would lose work."""
+    if aerolith.is_jj_repo(repo):
+        remotes = aerolith.jj(repo, "git", "remote", "list", check=False)
+        if not any(line.split()[:1] == ["origin"] for line in remotes.splitlines()):
+            raise aerolith.GitError(
+                "no 'origin' remote; see README.md for first-time setup")
+        if aerolith.jj(repo, "diff", "--summary"):
+            raise aerolith.GitError(
+                "the repo has uncommitted changes or new files; commit or remove "
+                "them first (jj status)")
+        branch = aerolith.current_branch(repo)
+        aerolith.jj(repo, "git", "fetch", "--remote", "origin")
+        unpushed = aerolith.jj(
+            repo, "log", "--no-graph",
+            "-r", "(%s@origin..%s) | (%s@origin..@-)" % (branch, branch, branch),
+            "-T", 'change_id ++ "\\n"',
+        )
+        if unpushed:
+            raise aerolith.GitError(
+                "the repo has local commits that aren't pushed; push them first "
+                "(jj git push)")
+        return
+
     if not aerolith.git(repo, "remote", check=False):
         raise aerolith.GitError(
             "no 'origin' remote; see README.md for first-time setup")
