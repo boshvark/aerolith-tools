@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      1.2.0
+// @version      1.3.0
 // @description  Extract missed, CSW-only (#), high-difficulty (>=80), and manually marked Review words from Aerolith's Show Solutions modal and copy or send them to boshvark/word-study.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -23,6 +23,7 @@
 
   // Track manually marked Review alphagrams for the currently displayed quiz.
   let activeQuizKey = '';
+  let markingIncorrect = false;
   const manualReviewAlphagrams = new Set();
 
   // Inject CSS for orange Review highlights and clickable alphagram cells once.
@@ -388,9 +389,89 @@
     return filename;
   }
 
+  // Find Aerolith's built-in "Mark missed in this list" button for a group.
+  function findMarkMissedButton(group) {
+    const buttons = group.firstRow.querySelectorAll('ul.dropdown-menu button.dropdown-item');
+    for (let idx = 0; idx < buttons.length; idx += 1) {
+      if (buttons[idx].textContent.trim() === 'Mark missed in this list') {
+        return buttons[idx];
+      }
+    }
+    return null;
+  }
+
+  // Wait until an alphagram cell transitions to table-danger after clicking Mark missed.
+  function waitForMarkedMissed(alphaCell, timeoutMs) {
+    return new Promise((resolve) => {
+      if (alphaCell.classList.contains('table-danger')) {
+        resolve(true);
+        return;
+      }
+      const start = Date.now();
+      const timer = setInterval(() => {
+        if (alphaCell.classList.contains('table-danger')) {
+          clearInterval(timer);
+          resolve(true);
+        } else if (Date.now() - start >= timeoutMs) {
+          clearInterval(timer);
+          resolve(false);
+        }
+      }, 100);
+    });
+  }
+
+  // Mark all yellow (wrong-guess) alphagrams missed sequentially to avoid server races.
+  async function markIncorrectAsMissed(table, statusSpan) {
+    const groups = parseTableGroups(table);
+    const targets = groups
+      .filter((group) => group.alphaWarning && !group.alphaDanger)
+      .map((group) => ({
+        alphagram: group.alphagram,
+        alphaCell: group.alphaCells[0],
+        button: findMarkMissedButton(group),
+      }))
+      .filter((item) => item.button !== null);
+
+    if (targets.length === 0) {
+      statusSpan.className = 'small text-body-secondary ms-1';
+      statusSpan.textContent = 'No incorrect (yellow) alphagrams to mark.';
+      return;
+    }
+
+    let markedCount = 0;
+    markingIncorrect = true;
+    try {
+      for (let idx = 0; idx < targets.length; idx += 1) {
+        const target = targets[idx];
+        statusSpan.className = 'small text-body-secondary ms-1';
+        statusSpan.textContent = `Marking ${idx + 1}/${targets.length} incorrect as missed…`;
+        target.button.click();
+        const ok = await waitForMarkedMissed(target.alphaCell, 4000);
+        if (ok) {
+          markedCount += 1;
+        }
+      }
+    } finally {
+      markingIncorrect = false;
+    }
+
+    ensureExportBar();
+    const liveStatus = document.querySelector(`.${BAR_CLASS} .ws-status`);
+    if (liveStatus) {
+      liveStatus.className =
+        markedCount === targets.length
+          ? 'small text-success ms-1 ws-status'
+          : 'small text-warning ms-1 ws-status';
+      liveStatus.textContent = `Marked ${markedCount}/${targets.length} incorrect as missed ✓`;
+    }
+  }
+
   // Build and inject the word-study action bar into the Show Solutions modal.
   function ensureExportBar() {
     ensureStyles();
+    if (markingIncorrect) {
+      return;
+    }
 
     const modal = document.querySelector('.solutions-modal');
     if (!modal) {
@@ -412,8 +493,11 @@
     const { date: dateStr } = detectChallengeDate();
     const lexicon = detectLexicon(modal);
     const totalCount = missed.length + reviewOnly.length;
+    const incorrectCount = groups.filter(
+      (group) => group.alphaWarning && !group.alphaDanger && findMarkMissedButton(group) !== null,
+    ).length;
     const manualKey = Array.from(manualReviewAlphagrams).sort().join(',');
-    const signature = `${dateStr}|${lexicon || ''}|${manualKey}|${missed.join(',')}|${reviewOnly.join(',')}`;
+    const signature = `${dateStr}|${lexicon || ''}|${incorrectCount}|${manualKey}|${missed.join(',')}|${reviewOnly.join(',')}`;
 
     const existing = modal.querySelector(`.${BAR_CLASS}`);
     if (existing && existing.dataset.signature === signature) {
@@ -442,6 +526,14 @@
     sendBtn.textContent = 'Send to GitHub';
     sendBtn.disabled = totalCount === 0;
 
+    const markIncorrectBtn = document.createElement('button');
+    markIncorrectBtn.type = 'button';
+    markIncorrectBtn.className = 'btn btn-sm btn-outline-danger';
+    markIncorrectBtn.textContent = `Mark incorrect as missed (${incorrectCount})`;
+    markIncorrectBtn.disabled = incorrectCount === 0;
+    markIncorrectBtn.title =
+      'Marks every yellow (wrong-guess) alphagram as missed in Aerolith.';
+
     const tokenBtn = document.createElement('button');
     tokenBtn.type = 'button';
     tokenBtn.className = 'btn btn-sm btn-link text-body-secondary p-0 ms-1';
@@ -449,10 +541,15 @@
     tokenBtn.title = 'Set or clear the GitHub token stored in this browser.';
 
     const statusSpan = document.createElement('span');
-    statusSpan.className = 'small text-body-secondary ms-1';
+    statusSpan.className = 'small text-body-secondary ms-1 ws-status';
     const metaLabel = lexicon ? `${lexicon} · ${dateStr}` : dateStr;
     statusSpan.textContent =
       totalCount === 0 ? `${metaLabel} · No missed or review words.` : metaLabel;
+
+    markIncorrectBtn.addEventListener('click', async () => {
+      markIncorrectBtn.disabled = true;
+      await markIncorrectAsMissed(table, statusSpan);
+    });
 
     copyBtn.addEventListener('click', async () => {
       const current = extractWordsFromGroups(parseTableGroups(table));
@@ -518,6 +615,7 @@
 
     col.appendChild(copyBtn);
     col.appendChild(sendBtn);
+    col.appendChild(markIncorrectBtn);
     col.appendChild(tokenBtn);
     col.appendChild(statusSpan);
     barRow.appendChild(col);

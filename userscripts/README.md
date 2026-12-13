@@ -1,6 +1,6 @@
 # Aerolith Show Solutions Userscript
 
-[`aerolith-word-study.user.js`](aerolith-word-study.user.js) adds **Copy for word-study** and **Send to GitHub** buttons to Aerolith's **Show Solutions** modal after each quiz.
+[`aerolith-word-study.user.js`](aerolith-word-study.user.js) adds **Copy for word-study**, **Send to GitHub**, and **Mark incorrect as missed** buttons to Aerolith's **Show Solutions** modal after each quiz.
 
 ## What it extracts
 
