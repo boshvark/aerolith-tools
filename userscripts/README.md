@@ -12,6 +12,7 @@
 - **Review** (below `--`, excluding words already in Missed since `word-study` merges Missed into Review automatically):
   - Words marked with `#` (CSW-only).
   - Words whose alphagram has a **Difficulty rating ≥ 80** (applied to every anagram of that alphagram).
+  - Words you manually mark for Review (highlighted in orange) by either **clicking the Alphagram cell** (1-click toggle) or choosing **Mark for Review / Remove from Review** in Aerolith's **Actions** dropdown menu.
 
 The script only reads the rendered `table.solutions-table` after a quiz ends and never interacts with active gameplay.
 

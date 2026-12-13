@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      1.1.0
-// @description  Extract missed, CSW-only (#), and high-difficulty (>=80) words from Aerolith's Show Solutions modal and copy or send them to boshvark/word-study.
+// @version      1.2.0
+// @description  Extract missed, CSW-only (#), high-difficulty (>=80), and manually marked Review words from Aerolith's Show Solutions modal and copy or send them to boshvark/word-study.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
 // @grant        none
@@ -17,6 +17,27 @@
   const DIFFICULTY_THRESHOLD = 80;
   const TOKEN_STORAGE_KEY = 'wordStudyGithubToken';
   const BAR_CLASS = 'ws-export-bar';
+  const STYLE_ID = 'ws-aerolith-style';
+  const REVIEW_MARK_CLASS = 'ws-review-mark';
+  const REVIEW_ACTION_CLASS = 'ws-review-action';
+
+  // Track manually marked Review alphagrams for the currently displayed quiz.
+  let activeQuizKey = '';
+  const manualReviewAlphagrams = new Set();
+
+  // Inject CSS for orange Review highlights and clickable alphagram cells once.
+  function ensureStyles() {
+    if (document.getElementById(STYLE_ID)) {
+      return;
+    }
+    const style = document.createElement('style');
+    style.id = STYLE_ID;
+    style.textContent = [
+      `.${REVIEW_MARK_CLASS} { background-color: rgba(255, 165, 0, 0.35) !important; }`,
+      'td[data-ws-alpha] { cursor: pointer; }',
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(style);
+  }
 
   // Format a Date object as YYYY-MM-DD in the browser's local time zone.
   function formatLocalDate(date) {
@@ -90,8 +111,8 @@
     return lexMatch ? lexMatch[1] : null;
   }
 
-  // Extract missed and extra review words from the Show Solutions table.
-  function extractWords(table) {
+  // Parse the Show Solutions table into per-alphagram groups with DOM references.
+  function parseTableGroups(table) {
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) =>
       th.textContent.trim().toLowerCase(),
     );
@@ -100,10 +121,9 @@
     const wordIdx = headers.indexOf('word');
 
     if (alphaIdx === -1 || wordIdx === -1) {
-      return { missed: [], reviewOnly: [] };
+      return [];
     }
 
-    // Group rows by alphagram so difficulty and manual mark-missed apply cleanly.
     const groups = [];
     let currentGroup = null;
 
@@ -127,13 +147,18 @@
           }
         }
         currentGroup = {
+          alphagram: alphaText.replace(/[^A-Za-z]/g, '').toUpperCase() || `ROW_${groups.length}`,
           difficulty,
           alphaDanger: alphaCell.classList.contains('table-danger'),
           alphaWarning: alphaCell.classList.contains('table-warning'),
+          firstRow: row,
+          alphaCells: [],
           words: [],
         };
         groups.push(currentGroup);
       }
+
+      currentGroup.alphaCells.push(alphaCell);
 
       const rawWord = wordCell.textContent.trim();
       const cleanWord = rawWord.replace(/[^A-Za-z]/g, '').toLowerCase();
@@ -148,6 +173,89 @@
       });
     });
 
+    return groups;
+  }
+
+  // Toggle an alphagram's manual Review mark and immediately refresh the UI.
+  function toggleManualReview(alphagram) {
+    if (manualReviewAlphagrams.has(alphagram)) {
+      manualReviewAlphagrams.delete(alphagram);
+    } else {
+      manualReviewAlphagrams.add(alphagram);
+    }
+    ensureExportBar();
+  }
+
+  // Sync orange Review highlights, 1-click alphagram toggles, and Actions menu items.
+  function decorateTableGroups(table, groups) {
+    const quizKey = groups.map((group) => group.alphagram).join(',');
+    if (quizKey !== activeQuizKey) {
+      activeQuizKey = quizKey;
+      manualReviewAlphagrams.clear();
+    }
+
+    if (table.dataset.wsClickBound !== '1') {
+      table.dataset.wsClickBound = '1';
+      table.addEventListener('click', (event) => {
+        const target = event.target instanceof Element
+          ? event.target.closest('td[data-ws-alpha]')
+          : null;
+        if (!target || !table.contains(target)) {
+          return;
+        }
+        const alphaKey = target.dataset.wsAlpha;
+        if (alphaKey) {
+          toggleManualReview(alphaKey);
+        }
+      });
+    }
+
+    groups.forEach((group) => {
+      const marked = manualReviewAlphagrams.has(group.alphagram);
+
+      group.alphaCells.forEach((cell) => {
+        if (cell.dataset.wsAlpha !== group.alphagram) {
+          cell.dataset.wsAlpha = group.alphagram;
+        }
+        const desiredTitle = marked
+          ? 'Marked for Review. Click to remove.'
+          : 'Click to mark for Review.';
+        if (cell.title !== desiredTitle) {
+          cell.title = desiredTitle;
+        }
+        if (marked && !cell.classList.contains(REVIEW_MARK_CLASS)) {
+          cell.classList.add(REVIEW_MARK_CLASS);
+        } else if (!marked && cell.classList.contains(REVIEW_MARK_CLASS)) {
+          cell.classList.remove(REVIEW_MARK_CLASS);
+        }
+      });
+
+      const dropdownMenu = group.firstRow.querySelector('ul.dropdown-menu');
+      if (dropdownMenu) {
+        let item = dropdownMenu.querySelector(`li.${REVIEW_ACTION_CLASS}`);
+        let button = item ? item.querySelector('button') : null;
+        if (!item || !button) {
+          item = document.createElement('li');
+          item.className = REVIEW_ACTION_CLASS;
+          button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'dropdown-item';
+          button.addEventListener('click', () => {
+            toggleManualReview(group.alphagram);
+          });
+          item.appendChild(button);
+          dropdownMenu.appendChild(item);
+        }
+        const label = marked ? 'Remove from Review' : 'Mark for Review';
+        if (button.textContent !== label) {
+          button.textContent = label;
+        }
+      }
+    });
+  }
+
+  // Extract missed and extra review words from parsed alphagram groups.
+  function extractWordsFromGroups(groups) {
     const missed = [];
     const missedSet = new Set();
     const reviewCandidates = [];
@@ -160,6 +268,7 @@
       const isManuallyMarkedMissed = group.alphaDanger && !hasAnyWordDanger;
       const isHighDifficulty =
         group.difficulty !== null && group.difficulty >= DIFFICULTY_THRESHOLD;
+      const isManuallyMarkedReview = manualReviewAlphagrams.has(group.alphagram);
 
       group.words.forEach((item) => {
         if (item.wordDanger || group.alphaWarning || isManuallyMarkedMissed) {
@@ -168,7 +277,7 @@
             missed.push(item.word);
           }
         }
-        if (item.hasCswHash || isHighDifficulty) {
+        if (item.hasCswHash || isHighDifficulty || isManuallyMarkedReview) {
           if (!reviewCandidateSet.has(item.word)) {
             reviewCandidateSet.add(item.word);
             reviewCandidates.push(item.word);
@@ -281,6 +390,8 @@
 
   // Build and inject the word-study action bar into the Show Solutions modal.
   function ensureExportBar() {
+    ensureStyles();
+
     const modal = document.querySelector('.solutions-modal');
     if (!modal) {
       return;
@@ -294,11 +405,15 @@
       return;
     }
 
-    const { missed, reviewOnly } = extractWords(table);
+    const groups = parseTableGroups(table);
+    decorateTableGroups(table, groups);
+
+    const { missed, reviewOnly } = extractWordsFromGroups(groups);
     const { date: dateStr } = detectChallengeDate();
     const lexicon = detectLexicon(modal);
     const totalCount = missed.length + reviewOnly.length;
-    const signature = `${dateStr}|${lexicon || ''}|${missed.join(',')}|${reviewOnly.join(',')}`;
+    const manualKey = Array.from(manualReviewAlphagrams).sort().join(',');
+    const signature = `${dateStr}|${lexicon || ''}|${manualKey}|${missed.join(',')}|${reviewOnly.join(',')}`;
 
     const existing = modal.querySelector(`.${BAR_CLASS}`);
     if (existing && existing.dataset.signature === signature) {
@@ -340,7 +455,7 @@
       totalCount === 0 ? `${metaLabel} · No missed or review words.` : metaLabel;
 
     copyBtn.addEventListener('click', async () => {
-      const current = extractWords(table);
+      const current = extractWordsFromGroups(parseTableGroups(table));
       const currentDate = detectChallengeDate().date;
       const currentLexicon = detectLexicon(modal);
       if (current.missed.length + current.reviewOnly.length === 0) {
@@ -359,7 +474,7 @@
     });
 
     sendBtn.addEventListener('click', async () => {
-      const current = extractWords(table);
+      const current = extractWordsFromGroups(parseTableGroups(table));
       const currentDate = detectChallengeDate().date;
       const currentLexicon = detectLexicon(modal);
       if (current.missed.length + current.reviewOnly.length === 0) {
