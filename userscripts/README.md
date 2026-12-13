@@ -36,6 +36,10 @@ The script only reads the rendered `table.solutions-table` after a quiz ends and
 
 *(After editing `aerolith-word-study.user.js`, regenerate the bookmarklet files with `bin/build-bookmarklet`.)*
 
+## Optional: Vertical Grid Layout Userscript
+
+[`aerolith-vertical-grid.user.js`](aerolith-vertical-grid.user.js) is a temporary layout userscript that expands Aerolith's Wordwalls quiz grid vertically on tall narrow windows (e.g., `3 × 17` or `2 × 25`) so all 50 questions stay visible before the upstream PR is merged. Install it in Tampermonkey or Safari Userscripts the same way as above, and disable it once the upstream fix lands on `aerolith.org`.
+
 ## Using "Send to GitHub"
 
 The first time you click **Send to GitHub** on a browser, it prompts for your fine-grained GitHub personal access token for `boshvark/word-study` (**Contents: Read and write** — the same token type described in the main [README](../README.md)) and saves it in that browser's `localStorage` for `aerolith.org`. Click **GitHub token** in the Show Solutions bar anytime to update or clear it. On a work computer where you'd rather not store a personal GitHub token in the browser, just use **Copy for word-study**.
