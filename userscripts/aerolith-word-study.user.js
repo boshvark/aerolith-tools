@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      1.0.0
+// @version      1.1.0
 // @description  Extract missed, CSW-only (#), and high-difficulty (>=80) words from Aerolith's Show Solutions modal and copy or send them to boshvark/word-study.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -45,19 +45,49 @@
     return btoa(binary);
   }
 
-  // Detect the active lexicon from the modal's WordVault link when present.
+  // Read the current list name from Aerolith's top ListSaveBar component.
+  function readListName() {
+    const input = document.querySelector('input.form-control.input-sm[maxlength="50"]');
+    if (input && input.value && input.value.trim()) {
+      return input.value.trim();
+    }
+    const pencil = document.querySelector('.bi-pencil.hovertip');
+    if (pencil && pencil.previousElementSibling) {
+      const text = pencil.previousElementSibling.textContent.trim();
+      if (text) {
+        return text;
+      }
+    }
+    return '';
+  }
+
+  // Detect the challenge date (YYYY-MM-DD) from the list name, falling back to today.
+  function detectChallengeDate() {
+    const listName = readListName();
+    const match = listName.match(/(?:^|\s|-)(\d{4}-\d{2}-\d{2})(?:\s|$)/);
+    if (match) {
+      return { date: match[1], fromChallenge: true };
+    }
+    return { date: formatLocalDate(new Date()), fromChallenge: false };
+  }
+
+  // Detect the active lexicon from the WordVault link or the list name.
   function detectLexicon(modal) {
     const vaultLink = modal.querySelector('a[href*="/wordvault/?lexicon="]');
-    if (!vaultLink) {
-      return null;
+    if (vaultLink) {
+      try {
+        const url = new URL(vaultLink.href, window.location.origin);
+        const lexicon = url.searchParams.get('lexicon');
+        if (lexicon && lexicon.trim()) {
+          return lexicon.trim().toUpperCase();
+        }
+      } catch (_err) {
+        // Fall through to list-name detection below.
+      }
     }
-    try {
-      const url = new URL(vaultLink.href, window.location.origin);
-      const lexicon = url.searchParams.get('lexicon');
-      return lexicon ? lexicon.trim().toUpperCase() : null;
-    } catch (_err) {
-      return null;
-    }
+    const listName = readListName();
+    const lexMatch = listName.match(/^([A-Z][A-Z0-9]{2,})\s+/);
+    return lexMatch ? lexMatch[1] : null;
   }
 
   // Extract missed and extra review words from the Show Solutions table.
@@ -73,11 +103,9 @@
       return { missed: [], reviewOnly: [] };
     }
 
-    const missed = [];
-    const missedSet = new Set();
-    const reviewCandidates = [];
-    const reviewCandidateSet = new Set();
-    let currentDifficulty = null;
+    // Group rows by alphagram so difficulty and manual mark-missed apply cleanly.
+    const groups = [];
+    let currentGroup = null;
 
     const rows = table.querySelectorAll('tbody tr');
     rows.forEach((row) => {
@@ -90,15 +118,21 @@
       const wordCell = cells[wordIdx];
       const alphaText = alphaCell.textContent.trim();
 
-      // Aerolith prints the difficulty rating only on the first row of each alphagram.
-      if (alphaText) {
-        currentDifficulty = null;
+      if (alphaText || !currentGroup) {
+        let difficulty = null;
         if (diffIdx !== -1 && cells[diffIdx]) {
           const parsed = parseInt(cells[diffIdx].textContent.trim(), 10);
           if (!Number.isNaN(parsed)) {
-            currentDifficulty = parsed;
+            difficulty = parsed;
           }
         }
+        currentGroup = {
+          difficulty,
+          alphaDanger: alphaCell.classList.contains('table-danger'),
+          alphaWarning: alphaCell.classList.contains('table-warning'),
+          words: [],
+        };
+        groups.push(currentGroup);
       }
 
       const rawWord = wordCell.textContent.trim();
@@ -107,24 +141,40 @@
         return;
       }
 
-      const isMissedWord = wordCell.classList.contains('table-danger');
-      const isWrongGuess = alphaCell.classList.contains('table-warning');
-      if (isMissedWord || isWrongGuess) {
-        if (!missedSet.has(cleanWord)) {
-          missedSet.add(cleanWord);
-          missed.push(cleanWord);
-        }
-      }
+      currentGroup.words.push({
+        word: cleanWord,
+        wordDanger: wordCell.classList.contains('table-danger'),
+        hasCswHash: rawWord.includes('#'),
+      });
+    });
 
-      const isCswOnly = rawWord.includes('#');
+    const missed = [];
+    const missedSet = new Set();
+    const reviewCandidates = [];
+    const reviewCandidateSet = new Set();
+
+    groups.forEach((group) => {
+      // If any individual word is red, only those words were missed in the quiz.
+      // If the alphagram is red with no red words, the user clicked "Mark missed".
+      const hasAnyWordDanger = group.words.some((item) => item.wordDanger);
+      const isManuallyMarkedMissed = group.alphaDanger && !hasAnyWordDanger;
       const isHighDifficulty =
-        currentDifficulty !== null && currentDifficulty >= DIFFICULTY_THRESHOLD;
-      if (isCswOnly || isHighDifficulty) {
-        if (!reviewCandidateSet.has(cleanWord)) {
-          reviewCandidateSet.add(cleanWord);
-          reviewCandidates.push(cleanWord);
+        group.difficulty !== null && group.difficulty >= DIFFICULTY_THRESHOLD;
+
+      group.words.forEach((item) => {
+        if (item.wordDanger || group.alphaWarning || isManuallyMarkedMissed) {
+          if (!missedSet.has(item.word)) {
+            missedSet.add(item.word);
+            missed.push(item.word);
+          }
         }
-      }
+        if (item.hasCswHash || isHighDifficulty) {
+          if (!reviewCandidateSet.has(item.word)) {
+            reviewCandidateSet.add(item.word);
+            reviewCandidates.push(item.word);
+          }
+        }
+      });
     });
 
     // Exclude words already in Missed because word-study merges Missed into Review.
@@ -133,8 +183,8 @@
   }
 
   // Format extracted words into the word-study submission format.
-  function formatSubmission(missed, reviewOnly, lexicon) {
-    const lines = [`#date ${formatLocalDate(new Date())}`];
+  function formatSubmission(missed, reviewOnly, dateStr, lexicon) {
+    const lines = [`#date ${dateStr}`];
     if (lexicon) {
       lines.push(`#lexicon ${lexicon}`);
     }
@@ -245,8 +295,10 @@
     }
 
     const { missed, reviewOnly } = extractWords(table);
+    const { date: dateStr } = detectChallengeDate();
+    const lexicon = detectLexicon(modal);
     const totalCount = missed.length + reviewOnly.length;
-    const signature = `${missed.join(',')}|${reviewOnly.join(',')}`;
+    const signature = `${dateStr}|${lexicon || ''}|${missed.join(',')}|${reviewOnly.join(',')}`;
 
     const existing = modal.querySelector(`.${BAR_CLASS}`);
     if (existing && existing.dataset.signature === signature) {
@@ -283,12 +335,14 @@
 
     const statusSpan = document.createElement('span');
     statusSpan.className = 'small text-body-secondary ms-1';
-    if (totalCount === 0) {
-      statusSpan.textContent = 'No missed or review words.';
-    }
+    const metaLabel = lexicon ? `${lexicon} · ${dateStr}` : dateStr;
+    statusSpan.textContent =
+      totalCount === 0 ? `${metaLabel} · No missed or review words.` : metaLabel;
 
     copyBtn.addEventListener('click', async () => {
       const current = extractWords(table);
+      const currentDate = detectChallengeDate().date;
+      const currentLexicon = detectLexicon(modal);
       if (current.missed.length + current.reviewOnly.length === 0) {
         statusSpan.textContent = 'No missed or review words.';
         return;
@@ -296,15 +350,18 @@
       const text = formatSubmission(
         current.missed,
         current.reviewOnly,
-        detectLexicon(modal),
+        currentDate,
+        currentLexicon,
       );
       await copyToClipboard(text);
       statusSpan.className = 'small text-success ms-1';
-      statusSpan.textContent = `Copied ${current.missed.length} missed + ${current.reviewOnly.length} review.`;
+      statusSpan.textContent = `Copied ${current.missed.length} missed + ${current.reviewOnly.length} review (${currentDate}).`;
     });
 
     sendBtn.addEventListener('click', async () => {
       const current = extractWords(table);
+      const currentDate = detectChallengeDate().date;
+      const currentLexicon = detectLexicon(modal);
       if (current.missed.length + current.reviewOnly.length === 0) {
         statusSpan.textContent = 'No missed or review words.';
         return;
@@ -318,7 +375,8 @@
       const text = formatSubmission(
         current.missed,
         current.reviewOnly,
-        detectLexicon(modal),
+        currentDate,
+        currentLexicon,
       );
       sendBtn.disabled = true;
       statusSpan.className = 'small text-body-secondary ms-1';
@@ -326,7 +384,7 @@
       try {
         await sendToGitHub(text, token);
         statusSpan.className = 'small text-success ms-1';
-        statusSpan.textContent = `Sent to word-study (${current.missed.length} missed, ${current.reviewOnly.length} review) ✓`;
+        statusSpan.textContent = `Sent to word-study (${current.missed.length} missed, ${current.reviewOnly.length} review, ${currentDate}) ✓`;
       } catch (err) {
         sendBtn.disabled = false;
         statusSpan.className = 'small text-danger ms-1';
@@ -352,7 +410,7 @@
     tableRow.parentElement.insertBefore(barRow, tableRow);
   }
 
-  // Watch for the Show Solutions modal opening or updating after a quiz.
+  // Watch for the Show Solutions modal opening or updating (including Mark missed).
   if (window.__wsAerolithEnsureExportBar) {
     window.__wsAerolithEnsureExportBar();
     return;
@@ -371,6 +429,11 @@
     });
   });
 
-  observer.observe(document.body, { childList: true, subtree: true });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class'],
+  });
   ensureExportBar();
 })();

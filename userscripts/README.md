@@ -4,9 +4,11 @@
 
 ## What it extracts
 
+- **Date & Lexicon:** Reads the daily challenge date (`YYYY-MM-DD`) and lexicon from Aerolith's list-name bar (e.g., `CSW24 Today's 7s - 2026-12-11`), falling back to today's local date for custom/undated lists.
 - **Missed** (above `--`):
   - Words whose Word cell has a red background (`table-danger` — unsolved words only, excluding solved anagrams of a partially missed alphagram).
   - Words whose Alphagram cell has a yellow background (`table-warning` — wrong guess).
+  - Words you manually mark missed via Aerolith's **Actions → Mark missed in this list** (the counts update live as soon as you mark them).
 - **Review** (below `--`, excluding words already in Missed since `word-study` merges Missed into Review automatically):
   - Words marked with `#` (CSW-only).
   - Words whose alphagram has a **Difficulty rating ≥ 80** (applied to every anagram of that alphagram).
