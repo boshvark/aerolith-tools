@@ -99,6 +99,11 @@ class SortTest(unittest.TestCase):
             aerolith.sort_words(["ZAX", "QAID", "AA", "ZA", "ZAX", "AB", "QI"]),
             ["AA", "AB", "QI", "ZA", "ZAX", "QAID"])
 
+    def test_deduplicates_anagrams_keeping_first_alphabetically(self):
+        self.assertEqual(
+            aerolith.sort_words(["TIAR", "RAIT", "AIRT", "ARTI", "REALISE", "EARLIES", "ZAX"]),
+            ["ZAX", "AIRT", "EARLIES"])
+
     def test_existing_unsorted_list_is_resorted_on_merge(self):
         with tempfile.TemporaryDirectory() as repo:
             write(os.path.join(repo, M), "QAID\nZAX\n")

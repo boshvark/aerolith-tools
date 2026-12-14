@@ -129,8 +129,17 @@ def parse_submission(text: str, source: str = "<submission>") -> Submission:
 
 
 def sort_words(words: List[str]) -> List[str]:
-    """Removes repeats and sorts by length, then alphabetically."""
-    return sorted(set(words), key=lambda word: (len(word), word))
+    """Deduplicates by alphagram (keeping the first anagram alphabetically) and sorts by length, then alphabetically."""
+    ordered = sorted(set(words), key=lambda word: (len(word), word))
+    seen_alphagrams = set()
+    result: List[str] = []
+    for word in ordered:
+        alphagram = "".join(sorted(word))
+        if alphagram in seen_alphagrams:
+            continue
+        seen_alphagrams.add(alphagram)
+        result.append(word)
+    return result
 
 
 def list_path(lexicon: str, kind: str, date: str) -> str:
