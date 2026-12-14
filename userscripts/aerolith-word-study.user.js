@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      2.1.0
+// @version      2.2.0
 // @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -299,26 +299,41 @@
     const reviewCandidateSet = new Set();
 
     groups.forEach((group) => {
-      // If any individual word is red, only those words were missed in the quiz.
-      // If the alphagram is red with no red words, the user clicked "Mark missed".
+      if (group.words.length === 0) {
+        return;
+      }
+      // If any individual word is red, add only those missed words.
+      // If all words were solved (manual Mark missed or Review mark), only the
+      // first anagram is needed because Aerolith groups words by alphagram.
       const hasAnyWordDanger = group.words.some((item) => item.wordDanger);
       const isManuallyMarkedMissed = group.alphaDanger && !hasAnyWordDanger;
       const isManuallyMarkedReview = manualReviewAlphagrams.has(group.alphagram);
 
-      group.words.forEach((item) => {
-        if (item.wordDanger || isManuallyMarkedMissed) {
-          if (!missedSet.has(item.word)) {
+      if (hasAnyWordDanger) {
+        group.words.forEach((item) => {
+          if (item.wordDanger && !missedSet.has(item.word)) {
             missedSet.add(item.word);
             missed.push(item.word);
           }
+        });
+      } else if (isManuallyMarkedMissed) {
+        const firstWord = group.words[0].word;
+        if (!missedSet.has(firstWord)) {
+          missedSet.add(firstWord);
+          missed.push(firstWord);
         }
-        if (isManuallyMarkedReview) {
-          if (!reviewCandidateSet.has(item.word)) {
-            reviewCandidateSet.add(item.word);
-            reviewCandidates.push(item.word);
+      }
+
+      if (isManuallyMarkedReview) {
+        const anyInMissed = group.words.some((item) => missedSet.has(item.word));
+        if (!anyInMissed) {
+          const firstWord = group.words[0].word;
+          if (!reviewCandidateSet.has(firstWord)) {
+            reviewCandidateSet.add(firstWord);
+            reviewCandidates.push(firstWord);
           }
         }
-      });
+      }
     });
 
     // Exclude words already in Missed because word-study merges Missed into Review.
