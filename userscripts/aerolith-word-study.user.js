@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      2.2.0
+// @version      2.3.0
 // @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -469,8 +469,27 @@
     });
   }
 
+  // Update every status label (both top and bottom bars) inside the modal.
+  function setAllStatus(modal, toneClass, text) {
+    const scope = modal || document;
+    const spans = scope.querySelectorAll(`.${BAR_CLASS} .ws-status`);
+    spans.forEach((span) => {
+      span.className = `small ${toneClass} ms-1 ws-status`;
+      span.textContent = text;
+    });
+  }
+
+  // Enable or disable matching action buttons across both top and bottom bars.
+  function setButtonsDisabled(modal, btnClass, disabled) {
+    const scope = modal || document;
+    const buttons = scope.querySelectorAll(`.${BAR_CLASS} .${btnClass}`);
+    buttons.forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  }
+
   // Mark all yellow (wrong-guess) alphagrams missed sequentially to avoid server races.
-  async function markIncorrectAsMissed(table, statusSpan) {
+  async function markIncorrectAsMissed(modal, table) {
     const groups = parseTableGroups(table);
     const targets = groups
       .filter((group) => group.alphaWarning && !group.alphaDanger)
@@ -482,8 +501,7 @@
       .filter((item) => item.button !== null);
 
     if (targets.length === 0) {
-      statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-      statusSpan.textContent = 'No incorrect (yellow) alphagrams to mark.';
+      setAllStatus(modal, 'text-body-secondary', 'No incorrect (yellow) alphagrams to mark.');
       return;
     }
 
@@ -492,8 +510,11 @@
     try {
       for (let idx = 0; idx < targets.length; idx += 1) {
         const target = targets[idx];
-        statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-        statusSpan.textContent = `Marking ${idx + 1}/${targets.length} incorrect as missed…`;
+        setAllStatus(
+          modal,
+          'text-body-secondary',
+          `Marking ${idx + 1}/${targets.length} incorrect as missed…`,
+        );
         target.button.click();
         const ok = await waitForMarkedMissed(target.alphaCell, 4000);
         if (ok) {
@@ -506,14 +527,11 @@
     }
 
     ensureExportBar();
-    const liveStatus = document.querySelector(`.${BAR_CLASS} .ws-status`);
-    if (liveStatus) {
-      liveStatus.className =
-        markedCount === targets.length
-          ? 'small text-success ms-1 ws-status'
-          : 'small text-warning ms-1 ws-status';
-      liveStatus.textContent = `Marked ${markedCount}/${targets.length} incorrect as missed ✓`;
-    }
+    setAllStatus(
+      modal,
+      markedCount === targets.length ? 'text-success' : 'text-warning',
+      `Marked ${markedCount}/${targets.length} incorrect as missed ✓`,
+    );
   }
 
   // Read a cookie value by name from document.cookie.
@@ -530,7 +548,7 @@
   }
 
   // Fetch the compiled daily Review .txt file from GitHub and upload it to Aerolith.
-  async function uploadReviewListToAerolith(dateStr, lexicon, token, statusSpan) {
+  async function uploadReviewListToAerolith(modal, dateStr, lexicon, token) {
     const lex = (lexicon || DEFAULT_LEXICON).toUpperCase();
     const lexId = LEXICON_NAME_TO_ID[lex];
     if (!lexId) {
@@ -543,8 +561,7 @@
     const repoPath = `Aerolith/${lex}/Review/Daily/${year}/${filename}`;
     const ghUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${repoPath}`;
 
-    statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-    statusSpan.textContent = `Fetching ${filename} from GitHub…`;
+    setAllStatus(modal, 'text-body-secondary', `Fetching ${filename} from GitHub…`);
 
     const ghResp = await fetch(ghUrl, {
       headers: {
@@ -566,7 +583,7 @@
     }
 
     const csrfToken = getCookie('csrftoken');
-    statusSpan.textContent = `Checking Aerolith saved lists for ${lex}…`;
+    setAllStatus(modal, 'text-body-secondary', `Checking Aerolith saved lists for ${lex}…`);
     const listsResp = await fetch(
       `/base/api/saved_lists/?lexicon=${encodeURIComponent(lex)}`,
       { credentials: 'same-origin' },
@@ -584,7 +601,7 @@
       if (!window.confirm(prompt)) {
         return { action: 'cancelled', listName };
       }
-      statusSpan.textContent = `Replacing existing ${listName}…`;
+      setAllStatus(modal, 'text-body-secondary', `Replacing existing ${listName}…`);
       const delResp = await fetch(`/base/api/saved_list/${existing.id}`, {
         method: 'DELETE',
         credentials: 'same-origin',
@@ -595,7 +612,7 @@
       }
     }
 
-    statusSpan.textContent = `Uploading ${listName} to Aerolith…`;
+    setAllStatus(modal, 'text-body-secondary', `Uploading ${listName} to Aerolith…`);
     const formData = new FormData();
     formData.append('lexicon', String(lexId));
     formData.append('file', new File([fileText], filename, { type: 'text/plain' }));
@@ -693,198 +710,217 @@
       reviewOnly.join(','),
     ].join('|');
 
-    const existing = modal.querySelector(`.${BAR_CLASS}`);
-    if (existing && existing.dataset.signature === signature) {
+    const existingBars = Array.from(modal.querySelectorAll(`.${BAR_CLASS}`));
+    if (
+      existingBars.length === 2 &&
+      existingBars.every((bar) => bar.dataset.signature === signature)
+    ) {
       return;
     }
-    if (existing) {
-      existing.remove();
-    }
+    existingBars.forEach((bar) => bar.remove());
 
-    const barRow = document.createElement('div');
-    barRow.className = `row ${BAR_CLASS}`;
-    barRow.dataset.signature = signature;
-
-    const col = document.createElement('div');
-    col.className = 'col-lg-12 d-flex flex-column gap-2 mb-3';
-
-    // Row 1: Primary export actions and status.
-    const primaryRow = document.createElement('div');
-    primaryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
-
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.className = 'btn btn-sm btn-outline-primary';
-    copyBtn.textContent = `Copy for word-study (${missed.length} missed, ${reviewOnly.length} review)`;
-    copyBtn.disabled = totalCount === 0;
-
-    const sendBtn = document.createElement('button');
-    sendBtn.type = 'button';
-    sendBtn.className = 'btn btn-sm btn-success';
-    sendBtn.textContent = 'Send to GitHub';
-    sendBtn.disabled = totalCount === 0;
-
-    const uploadAerolithBtn = document.createElement('button');
-    uploadAerolithBtn.type = 'button';
-    uploadAerolithBtn.className = 'btn btn-sm btn-outline-success';
-    uploadAerolithBtn.textContent = 'Upload Review list to Aerolith';
-    uploadAerolithBtn.title =
-      'Fetch this date\'s compiled Review .txt file from GitHub and save it under My Saved Lists in Aerolith.';
-
-    const tokenBtn = document.createElement('button');
-    tokenBtn.type = 'button';
-    tokenBtn.className = 'btn btn-sm btn-link text-body-secondary p-0 ms-1';
-    tokenBtn.textContent = 'GitHub token';
-    tokenBtn.title = 'Set or clear the GitHub token stored in this browser.';
-
-    const statusSpan = document.createElement('span');
-    statusSpan.className = 'small text-body-secondary ms-1 ws-status';
     const metaLabel = lexicon ? `${lexicon} · ${dateStr}` : dateStr;
-    statusSpan.textContent =
+    const initialStatusText =
       totalCount === 0 ? `${metaLabel} · No missed or review words.` : metaLabel;
 
-    primaryRow.appendChild(copyBtn);
-    primaryRow.appendChild(sendBtn);
-    primaryRow.appendChild(uploadAerolithBtn);
-    primaryRow.appendChild(tokenBtn);
-    primaryRow.appendChild(statusSpan);
+    // Build a synchronized action bar for either the top or bottom of the table.
+    function buildBarRow(position) {
+      const barRow = document.createElement('div');
+      barRow.className = `row ${BAR_CLASS}`;
+      barRow.dataset.signature = signature;
+      barRow.dataset.wsPos = position;
 
-    // Row 2: Explicit category marking buttons.
-    const categoryRow = document.createElement('div');
-    categoryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
+      const col = document.createElement('div');
+      col.className =
+        position === 'top'
+          ? 'col-lg-12 d-flex flex-column gap-2 mb-3'
+          : 'col-lg-12 d-flex flex-column gap-2 mt-3';
 
-    const markIncorrectMissedBtn = document.createElement('button');
-    markIncorrectMissedBtn.type = 'button';
-    markIncorrectMissedBtn.className = 'btn btn-sm btn-outline-danger';
-    markIncorrectMissedBtn.textContent = `Mark incorrect as missed (${incorrectMissedCount})`;
-    markIncorrectMissedBtn.disabled = incorrectMissedCount === 0;
-    markIncorrectMissedBtn.title =
-      'Marks every yellow (wrong-guess) alphagram as missed in Aerolith.';
-    markIncorrectMissedBtn.addEventListener('click', async () => {
-      markIncorrectMissedBtn.disabled = true;
-      await markIncorrectAsMissed(table, statusSpan);
-    });
+      // Row 1: Primary export actions and status.
+      const primaryRow = document.createElement('div');
+      primaryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
 
-    const incorrectReviewBtn = makeCategoryReviewButton(
-      'Incorrect to Review',
-      incorrectReviewAlphas,
-      'Toggle all yellow (wrong-guess) alphagrams for Review.',
-    );
-    const cswReviewBtn = makeCategoryReviewButton(
-      'CSW (#) to Review',
-      cswReviewAlphas,
-      'Toggle all alphagrams containing CSW-only (#) words for Review.',
-    );
-    const highDiffReviewBtn = makeCategoryReviewButton(
-      `Diff ≥${DIFFICULTY_THRESHOLD} to Review`,
-      highDiffReviewAlphas,
-      `Toggle all alphagrams with difficulty ≥ ${DIFFICULTY_THRESHOLD} for Review.`,
-    );
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn btn-sm btn-outline-primary ws-copy-btn';
+      copyBtn.textContent = `Copy for word-study (${missed.length} missed, ${reviewOnly.length} review)`;
+      copyBtn.disabled = totalCount === 0;
 
-    categoryRow.appendChild(markIncorrectMissedBtn);
-    categoryRow.appendChild(incorrectReviewBtn);
-    categoryRow.appendChild(cswReviewBtn);
-    categoryRow.appendChild(highDiffReviewBtn);
+      const sendBtn = document.createElement('button');
+      sendBtn.type = 'button';
+      sendBtn.className = 'btn btn-sm btn-success ws-send-btn';
+      sendBtn.textContent = 'Send to GitHub';
+      sendBtn.disabled = totalCount === 0;
 
-    copyBtn.addEventListener('click', async () => {
-      const current = extractWordsFromGroups(parseTableGroups(table));
-      const currentDate = detectChallengeDate().date;
-      const currentLexicon = detectLexicon(modal);
-      if (current.missed.length + current.reviewOnly.length === 0) {
-        statusSpan.textContent = 'No missed or review words.';
-        return;
-      }
-      const text = formatSubmission(
-        current.missed,
-        current.reviewOnly,
-        currentDate,
-        currentLexicon,
-      );
-      await copyToClipboard(text);
-      statusSpan.className = 'small text-success ms-1 ws-status';
-      statusSpan.textContent = `Copied ${current.missed.length} missed + ${current.reviewOnly.length} review (${currentDate}).`;
-    });
+      const uploadAerolithBtn = document.createElement('button');
+      uploadAerolithBtn.type = 'button';
+      uploadAerolithBtn.className = 'btn btn-sm btn-outline-success ws-upload-btn';
+      uploadAerolithBtn.textContent = 'Upload Review list to Aerolith';
+      uploadAerolithBtn.title =
+        'Fetch this date\'s compiled Review .txt file from GitHub and save it under My Saved Lists in Aerolith.';
 
-    sendBtn.addEventListener('click', async () => {
-      const current = extractWordsFromGroups(parseTableGroups(table));
-      const currentDate = detectChallengeDate().date;
-      const currentLexicon = detectLexicon(modal);
-      if (current.missed.length + current.reviewOnly.length === 0) {
-        statusSpan.textContent = 'No missed or review words.';
-        return;
-      }
-      const token = getOrPromptToken(false);
-      if (!token) {
-        statusSpan.className = 'small text-warning ms-1 ws-status';
-        statusSpan.textContent = 'GitHub token required.';
-        return;
-      }
-      const text = formatSubmission(
-        current.missed,
-        current.reviewOnly,
-        currentDate,
-        currentLexicon,
-      );
-      sendBtn.disabled = true;
+      const tokenBtn = document.createElement('button');
+      tokenBtn.type = 'button';
+      tokenBtn.className = 'btn btn-sm btn-link text-body-secondary p-0 ms-1';
+      tokenBtn.textContent = 'GitHub token';
+      tokenBtn.title = 'Set or clear the GitHub token stored in this browser.';
+
+      const statusSpan = document.createElement('span');
       statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-      statusSpan.textContent = 'Sending to GitHub…';
-      try {
-        await sendToGitHub(text, token);
-        statusSpan.className = 'small text-success ms-1 ws-status';
-        statusSpan.textContent = `Sent to word-study (${current.missed.length} missed, ${current.reviewOnly.length} review, ${currentDate}) ✓`;
-      } catch (err) {
-        sendBtn.disabled = false;
-        statusSpan.className = 'small text-danger ms-1 ws-status';
-        statusSpan.textContent = `Send failed: ${err.message}`;
-      }
-    });
+      statusSpan.textContent = initialStatusText;
 
-    uploadAerolithBtn.addEventListener('click', async () => {
-      const token = getOrPromptToken(false);
-      if (!token) {
-        statusSpan.className = 'small text-warning ms-1 ws-status';
-        statusSpan.textContent = 'GitHub token required.';
-        return;
-      }
-      const currentDate = detectChallengeDate().date;
-      const currentLexicon = detectLexicon(modal);
-      uploadAerolithBtn.disabled = true;
-      try {
-        const result = await uploadReviewListToAerolith(
+      primaryRow.appendChild(copyBtn);
+      primaryRow.appendChild(sendBtn);
+      primaryRow.appendChild(uploadAerolithBtn);
+      primaryRow.appendChild(tokenBtn);
+      primaryRow.appendChild(statusSpan);
+
+      // Row 2: Explicit category marking buttons.
+      const categoryRow = document.createElement('div');
+      categoryRow.className = 'd-flex align-items-center gap-2 flex-wrap';
+
+      const markIncorrectMissedBtn = document.createElement('button');
+      markIncorrectMissedBtn.type = 'button';
+      markIncorrectMissedBtn.className = 'btn btn-sm btn-outline-danger ws-mark-inc-btn';
+      markIncorrectMissedBtn.textContent = `Mark incorrect as missed (${incorrectMissedCount})`;
+      markIncorrectMissedBtn.disabled = incorrectMissedCount === 0;
+      markIncorrectMissedBtn.title =
+        'Marks every yellow (wrong-guess) alphagram as missed in Aerolith.';
+      markIncorrectMissedBtn.addEventListener('click', async () => {
+        setButtonsDisabled(modal, 'ws-mark-inc-btn', true);
+        await markIncorrectAsMissed(modal, table);
+      });
+
+      const incorrectReviewBtn = makeCategoryReviewButton(
+        'Incorrect to Review',
+        incorrectReviewAlphas,
+        'Toggle all yellow (wrong-guess) alphagrams for Review.',
+      );
+      const cswReviewBtn = makeCategoryReviewButton(
+        'CSW (#) to Review',
+        cswReviewAlphas,
+        'Toggle all alphagrams containing CSW-only (#) words for Review.',
+      );
+      const highDiffReviewBtn = makeCategoryReviewButton(
+        `Diff ≥${DIFFICULTY_THRESHOLD} to Review`,
+        highDiffReviewAlphas,
+        `Toggle all alphagrams with difficulty ≥ ${DIFFICULTY_THRESHOLD} for Review.`,
+      );
+
+      categoryRow.appendChild(markIncorrectMissedBtn);
+      categoryRow.appendChild(incorrectReviewBtn);
+      categoryRow.appendChild(cswReviewBtn);
+      categoryRow.appendChild(highDiffReviewBtn);
+
+      copyBtn.addEventListener('click', async () => {
+        const current = extractWordsFromGroups(parseTableGroups(table));
+        const currentDate = detectChallengeDate().date;
+        const currentLexicon = detectLexicon(modal);
+        if (current.missed.length + current.reviewOnly.length === 0) {
+          setAllStatus(modal, 'text-body-secondary', 'No missed or review words.');
+          return;
+        }
+        const text = formatSubmission(
+          current.missed,
+          current.reviewOnly,
           currentDate,
           currentLexicon,
-          token,
-          statusSpan,
         );
-        if (result.action === 'cancelled') {
-          statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-          statusSpan.textContent = 'Upload cancelled.';
-        } else {
-          statusSpan.className = 'small text-success ms-1 ws-status';
-          statusSpan.textContent = `${result.action === 'replaced' ? 'Replaced' : 'Uploaded'} ${result.listName} in Aerolith ✓`;
+        await copyToClipboard(text);
+        setAllStatus(
+          modal,
+          'text-success',
+          `Copied ${current.missed.length} missed + ${current.reviewOnly.length} review (${currentDate}).`,
+        );
+      });
+
+      sendBtn.addEventListener('click', async () => {
+        const current = extractWordsFromGroups(parseTableGroups(table));
+        const currentDate = detectChallengeDate().date;
+        const currentLexicon = detectLexicon(modal);
+        if (current.missed.length + current.reviewOnly.length === 0) {
+          setAllStatus(modal, 'text-body-secondary', 'No missed or review words.');
+          return;
         }
-      } catch (err) {
-        statusSpan.className = 'small text-danger ms-1 ws-status';
-        statusSpan.textContent = `Upload failed: ${err.message}`;
-      } finally {
-        uploadAerolithBtn.disabled = false;
-      }
-    });
+        const token = getOrPromptToken(false);
+        if (!token) {
+          setAllStatus(modal, 'text-warning', 'GitHub token required.');
+          return;
+        }
+        const text = formatSubmission(
+          current.missed,
+          current.reviewOnly,
+          currentDate,
+          currentLexicon,
+        );
+        setButtonsDisabled(modal, 'ws-send-btn', true);
+        setAllStatus(modal, 'text-body-secondary', 'Sending to GitHub…');
+        try {
+          await sendToGitHub(text, token);
+          setAllStatus(
+            modal,
+            'text-success',
+            `Sent to word-study (${current.missed.length} missed, ${current.reviewOnly.length} review, ${currentDate}) ✓`,
+          );
+        } catch (err) {
+          setButtonsDisabled(modal, 'ws-send-btn', false);
+          setAllStatus(modal, 'text-danger', `Send failed: ${err.message}`);
+        }
+      });
 
-    tokenBtn.addEventListener('click', () => {
-      const result = getOrPromptToken(true);
-      if (result === null) {
-        return;
-      }
-      statusSpan.className = 'small text-body-secondary ms-1 ws-status';
-      statusSpan.textContent = result ? 'GitHub token saved.' : 'GitHub token cleared.';
-    });
+      uploadAerolithBtn.addEventListener('click', async () => {
+        const token = getOrPromptToken(false);
+        if (!token) {
+          setAllStatus(modal, 'text-warning', 'GitHub token required.');
+          return;
+        }
+        const currentDate = detectChallengeDate().date;
+        const currentLexicon = detectLexicon(modal);
+        setButtonsDisabled(modal, 'ws-upload-btn', true);
+        try {
+          const result = await uploadReviewListToAerolith(
+            modal,
+            currentDate,
+            currentLexicon,
+            token,
+          );
+          if (result.action === 'cancelled') {
+            setAllStatus(modal, 'text-body-secondary', 'Upload cancelled.');
+          } else {
+            setAllStatus(
+              modal,
+              'text-success',
+              `${result.action === 'replaced' ? 'Replaced' : 'Uploaded'} ${result.listName} in Aerolith ✓`,
+            );
+          }
+        } catch (err) {
+          setAllStatus(modal, 'text-danger', `Upload failed: ${err.message}`);
+        } finally {
+          setButtonsDisabled(modal, 'ws-upload-btn', false);
+        }
+      });
 
-    col.appendChild(primaryRow);
-    col.appendChild(categoryRow);
-    barRow.appendChild(col);
+      tokenBtn.addEventListener('click', () => {
+        const result = getOrPromptToken(true);
+        if (result === null) {
+          return;
+        }
+        setAllStatus(
+          modal,
+          'text-body-secondary',
+          result ? 'GitHub token saved.' : 'GitHub token cleared.',
+        );
+      });
 
-    tableRow.parentElement.insertBefore(barRow, tableRow);
+      col.appendChild(primaryRow);
+      col.appendChild(categoryRow);
+      barRow.appendChild(col);
+      return barRow;
+    }
+
+    const parent = tableRow.parentElement;
+    parent.insertBefore(buildBarRow('top'), tableRow);
+    parent.insertBefore(buildBarRow('bottom'), tableRow.nextSibling);
   }
 
   // Watch for the Show Solutions modal opening or updating (including Mark missed).
