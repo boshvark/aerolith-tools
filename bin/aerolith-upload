@@ -41,6 +41,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Upload yesterday's list in the config timezone.",
     )
     parser.add_argument(
+        "--past-days",
+        type=int,
+        help="Upload lists from the previous N completed days (yesterday back N days).",
+    )
+    parser.add_argument(
         "--lexicon",
         help="Lexicon to upload, e.g. CSW24 or NWL23 (default: config lexicon).",
     )
@@ -92,8 +97,8 @@ def main(argv: list[str] | None = None) -> int:
         targets.append((lexicon, args.file))
     else:
         try:
-            date_str = uploader.resolve_target_date(
-                args.date, args.yesterday, config["timezone"]
+            date_list = uploader.resolve_target_dates(
+                args.date, args.yesterday, args.past_days, config["timezone"]
             )
         except ValueError as exc:
             _log(f"Error: {exc}")
@@ -104,12 +109,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             lexicons = [(args.lexicon or config["lexicon"]).upper()]
 
-        for lex in lexicons:
-            path = uploader.resolve_list_file(args.repo, lex, args.kind, date_str)
-            if os.path.exists(path):
-                targets.append((lex, path))
-            else:
-                _log(f"No {lex} {args.kind} list found for {date_str}; skipping.")
+        for date_str in date_list:
+            for lex in lexicons:
+                path = uploader.resolve_list_file(args.repo, lex, args.kind, date_str)
+                if os.path.exists(path):
+                    targets.append((lex, path))
+                else:
+                    _log(f"No {lex} {args.kind} list found for {date_str}; skipping.")
 
     if not targets:
         _log("Nothing to upload.")

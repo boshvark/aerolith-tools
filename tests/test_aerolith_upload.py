@@ -37,6 +37,13 @@ class TestAerolithUpload(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             uploader.resolve_target_date("2026-12-10", True, "America/New_York")
+        with self.assertRaises(ValueError):
+            uploader.resolve_target_dates("2026-12-10", False, 3, "America/New_York")
+        with self.assertRaises(ValueError):
+            uploader.resolve_target_dates(None, False, 0, "America/New_York")
+        past = uploader.resolve_target_dates(None, False, 3, "America/New_York")
+        self.assertEqual(len(past), 3)
+        self.assertEqual(past, sorted(past))
 
     def test_find_saved_list_and_unstarted_check(self) -> None:
         saved = [

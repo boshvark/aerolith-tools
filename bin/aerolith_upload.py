@@ -212,22 +212,39 @@ def upload_word_list_file(
     return status
 
 
+def resolve_target_dates(
+    date_arg: Optional[str],
+    yesterday: bool,
+    past_days: Optional[int],
+    timezone_name: str,
+) -> List[str]:
+    """Resolves one or more YYYY-MM-DD target dates from CLI flags."""
+    selected = sum(bool(flag) for flag in (date_arg, yesterday, past_days is not None))
+    if selected > 1:
+        raise ValueError("Specify at most one of --date, --yesterday, or --past-days.")
+    if date_arg:
+        return [datetime.date.fromisoformat(date_arg).isoformat()]
+    today_date = datetime.date.fromisoformat(aerolith.today_in(timezone_name))
+    if yesterday:
+        return [(today_date - datetime.timedelta(days=1)).isoformat()]
+    if past_days is not None:
+        if past_days < 1:
+            raise ValueError("--past-days must be >= 1.")
+        # Return completed days oldest-first (today - past_days .. today - 1).
+        return [
+            (today_date - datetime.timedelta(days=offset)).isoformat()
+            for offset in range(past_days, 0, -1)
+        ]
+    return [today_date.isoformat()]
+
+
 def resolve_target_date(
     date_arg: Optional[str],
     yesterday: bool,
     timezone_name: str,
 ) -> str:
-    """Resolves the YYYY-MM-DD target date from CLI flags and config timezone."""
-    if date_arg and yesterday:
-        raise ValueError("Cannot specify both --date and --yesterday.")
-    if date_arg:
-        parsed = datetime.date.fromisoformat(date_arg)
-        return parsed.isoformat()
-    today_str = aerolith.today_in(timezone_name)
-    today_date = datetime.date.fromisoformat(today_str)
-    if yesterday:
-        return (today_date - datetime.timedelta(days=1)).isoformat()
-    return today_date.isoformat()
+    """Resolves a single YYYY-MM-DD target date from CLI flags and config timezone."""
+    return resolve_target_dates(date_arg, yesterday, None, timezone_name)[0]
 
 
 def resolve_list_file(
