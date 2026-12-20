@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      2.3.0
+// @version      2.4.0
 // @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -547,6 +547,45 @@
     return '';
   }
 
+  // Wait until GitHub Actions finishes processing any pending .txt files in inbox/.
+  async function waitForEmptyInbox(modal, token, timeoutMs) {
+    const inboxUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/inbox`;
+    const deadline = Date.now() + timeoutMs;
+
+    while (true) {
+      const resp = await fetch(inboxUrl, {
+        cache: 'no-store',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+      });
+      if (!resp.ok) {
+        // If inbox/ cannot be listed, continue rather than blocking the upload.
+        return;
+      }
+      const items = await resp.json();
+      const pending = Array.isArray(items)
+        ? items.filter((item) => item && typeof item.name === 'string' && item.name.endsWith('.txt'))
+        : [];
+      if (pending.length === 0) {
+        return;
+      }
+      if (Date.now() >= deadline) {
+        throw new Error(
+          `GitHub is still processing ${pending.length} file(s) in inbox/. Try again in a moment.`,
+        );
+      }
+      const plural = pending.length === 1 ? 'file' : 'files';
+      setAllStatus(
+        modal,
+        'text-body-secondary',
+        `Waiting for GitHub to finish merging inbox (${pending.length} ${plural})…`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  }
+
   // Fetch the compiled daily Review .txt file from GitHub and upload it to Aerolith.
   async function uploadReviewListToAerolith(modal, dateStr, lexicon, token) {
     const lex = (lexicon || DEFAULT_LEXICON).toUpperCase();
@@ -554,6 +593,8 @@
     if (!lexId) {
       throw new Error(`Unsupported lexicon for Aerolith upload: ${lex}`);
     }
+
+    await waitForEmptyInbox(modal, token, 60000);
 
     const year = dateStr.slice(0, 4);
     const filename = `${dateStr}-Aerolith-${lex}-Review-Daily.txt`;
@@ -564,6 +605,7 @@
     setAllStatus(modal, 'text-body-secondary', `Fetching ${filename} from GitHub…`);
 
     const ghResp = await fetch(ghUrl, {
+      cache: 'no-store',
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github.raw+json',
@@ -578,7 +620,10 @@
       throw new Error(`GitHub fetch failed (HTTP ${ghResp.status})`);
     }
     const fileText = await ghResp.text();
-    if (!fileText.trim()) {
+    const wordCount = fileText
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0).length;
+    if (wordCount === 0) {
       throw new Error(`Review list ${filename} is empty.`);
     }
 
@@ -627,7 +672,7 @@
       const errBody = await uploadResp.text().catch(() => '');
       throw new Error(`Aerolith upload failed (HTTP ${uploadResp.status}): ${errBody}`);
     }
-    return { action: existing ? 'replaced' : 'uploaded', listName };
+    return { action: existing ? 'replaced' : 'uploaded', listName, wordCount };
   }
 
   // Create a toggle button for marking or unmarking a category of alphagrams for Review.
@@ -890,7 +935,7 @@
             setAllStatus(
               modal,
               'text-success',
-              `${result.action === 'replaced' ? 'Replaced' : 'Uploaded'} ${result.listName} in Aerolith ✓`,
+              `${result.action === 'replaced' ? 'Replaced' : 'Uploaded'} ${result.listName} (${result.wordCount} words) in Aerolith ✓`,
             );
           }
         } catch (err) {
