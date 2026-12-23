@@ -125,7 +125,7 @@ def main() -> int:
         print("This was a preview. Run again with --apply to copy the files.")
     elif counts["new"]:
         print("Now commit and push them:\n"
-              "  git -C %s add Aerolith && git -C %s commit -m 'Import old "
+              "  git -C %s add aerolith && git -C %s commit -m 'Import old "
               "lists' && git -C %s push" % ((args.repo,) * 3))
     return 1 if counts["conflict"] else 0
 

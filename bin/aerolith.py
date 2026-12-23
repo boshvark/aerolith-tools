@@ -37,7 +37,7 @@ except ImportError:  # pragma: no cover - Python < 3.9
     zoneinfo = None
 
 INBOX_DIR = "inbox"
-LISTS_DIR = "Aerolith"
+LISTS_DIR = "aerolith"
 CONFIG_FILE = "config"
 WORD_STUDY_REPO_ENV = "WORD_STUDY_REPO"
 DEFAULT_CONFIG = {"lexicon": "CSW24", "timezone": "America/New_York"}
@@ -156,8 +156,8 @@ def sort_words(words: List[str]) -> List[str]:
 def list_path(lexicon: str, kind: str, date: str) -> str:
     """Repo-relative path of a daily list, e.g. kind 'Missed' or 'Review'."""
     return os.path.join(
-        LISTS_DIR, lexicon, kind, "Daily", date[:4],
-        "%s-Aerolith-%s-%s-Daily.txt" % (date, lexicon, kind))
+        LISTS_DIR, kind.lower(), date[:4],
+        "%s-%s-%s.txt" % (date, lexicon, kind))
 
 
 def read_config(repo: str) -> Dict[str, str]:
@@ -344,7 +344,7 @@ def commit_and_push(repo: str, message: str,
     it finally fails, the clone is left reset to origin, not one commit ahead.
 
     Callers must make sure there are no local commits, tracked edits, or
-    untracked files under inbox/ or Aerolith/ worth keeping: this
+    untracked files under inbox/ or aerolith/ worth keeping: this
     hard-resets to origin.
     """
     if is_jj_repo(repo):

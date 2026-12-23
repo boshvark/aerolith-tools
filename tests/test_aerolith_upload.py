@@ -18,14 +18,14 @@ class TestAerolithUpload(unittest.TestCase):
         body, content_type = uploader.encode_multipart_form(
             fields={"lexicon": "25"},
             file_field="file",
-            filename="2026-12-13-Aerolith-CSW24-Review-Daily.txt",
+            filename="2026-12-13-CSW24-Review.txt",
             file_bytes=b"QAID\nZAX\n",
         )
         self.assertTrue(content_type.startswith("multipart/form-data; boundary="))
         text = body.decode("utf-8")
         self.assertIn('name="lexicon"\r\n\r\n25\r\n', text)
         self.assertIn(
-            'name="file"; filename="2026-12-13-Aerolith-CSW24-Review-Daily.txt"',
+            'name="file"; filename="2026-12-13-CSW24-Review.txt"',
             text,
         )
         self.assertIn("QAID\nZAX\n", text)

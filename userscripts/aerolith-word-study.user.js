@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Aerolith Show Solutions -> word-study
 // @namespace    https://github.com/boshvark/word-study
-// @version      2.4.0
+// @version      2.5.0
 // @description  Export missed and explicitly marked Review words from Aerolith's Show Solutions modal, with quick-mark buttons for incorrect, CSW-only (#), and high-difficulty (>=80) alphagrams.
 // @match        https://aerolith.org/wordwalls/*
 // @match        https://www.aerolith.org/wordwalls/*
@@ -597,9 +597,9 @@
     await waitForEmptyInbox(modal, token, 60000);
 
     const year = dateStr.slice(0, 4);
-    const filename = `${dateStr}-Aerolith-${lex}-Review-Daily.txt`;
-    const listName = `${dateStr}-Aerolith-${lex}-Review-Daily`;
-    const repoPath = `Aerolith/${lex}/Review/Daily/${year}/${filename}`;
+    const filename = `${dateStr}-${lex}-Review.txt`;
+    const listName = `${dateStr}-${lex}-Review`;
+    const repoPath = `aerolith/review/${year}/${filename}`;
     const ghUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${repoPath}`;
 
     setAllStatus(modal, 'text-body-secondary', `Fetching ${filename} from GitHub…`);

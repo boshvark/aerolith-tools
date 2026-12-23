@@ -9,8 +9,8 @@ You type words in lowercase on any device. They go to `inbox/`, and a script
 uppercases them, puts them in the daily lists, and commits the result:
 
 ```
-Aerolith/CSW24/Missed/Daily/2026/2026-11-20-Aerolith-CSW24-Missed-Daily.txt
-Aerolith/CSW24/Review/Daily/2026/2026-11-20-Aerolith-CSW24-Review-Daily.txt
+aerolith/missed/2026/2026-11-20-CSW24-Missed.txt
+aerolith/review/2026/2026-11-20-CSW24-Review.txt
 ```
 
 Each list has one uppercase word per line, so you can upload it straight to

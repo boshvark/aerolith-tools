@@ -15,8 +15,8 @@ BIN = os.path.join(ROOT, "bin")
 sys.path.insert(0, BIN)
 import aerolith  # noqa: E402
 
-M = "Aerolith/CSW24/Missed/Daily/2026/2026-11-20-Aerolith-CSW24-Missed-Daily.txt"
-R = "Aerolith/CSW24/Review/Daily/2026/2026-11-20-Aerolith-CSW24-Review-Daily.txt"
+M = "aerolith/missed/2026/2026-11-20-CSW24-Missed.txt"
+R = "aerolith/review/2026/2026-11-20-CSW24-Review.txt"
 
 
 def write(path, text):
@@ -181,8 +181,7 @@ class ProcessInboxTest(unittest.TestCase):
         now = datetime.datetime(2026, 11, 21, 3, 0,
                                 tzinfo=datetime.timezone.utc)
         result = aerolith.process_inbox(self.repo, now)
-        path = ("Aerolith/NWL23/Missed/Daily/2026/"
-                "2026-11-20-Aerolith-NWL23-Missed-Daily.txt")
+        path = "aerolith/missed/2026/2026-11-20-NWL23-Missed.txt"
         self.assertIn(path, result.lists)
 
     def test_bad_file_stays_and_others_are_processed(self):
@@ -497,7 +496,7 @@ class ImportLegacyTest(unittest.TestCase):
         out = self.importer(self.old).stdout
         self.assertIn("would add " + M, out)
         self.assertIn("ignored", out)
-        self.assertFalse(os.path.exists(os.path.join(self.repo, "Aerolith")))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "aerolith")))
 
     def test_apply_sorts_uppercases_and_dedupes(self):
         old = os.path.join(self.old, "Missed", "Daily", "Pass1",
@@ -526,13 +525,12 @@ class ImportLegacyTest(unittest.TestCase):
     def test_bad_lexicon_flag_is_rejected(self):
         proc = self.importer(self.old, "--lexicon", "csw-24", check=False)
         self.assertEqual(proc.returncode, 1)
-        self.assertFalse(os.path.exists(os.path.join(self.repo, "Aerolith")))
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "aerolith")))
 
     def test_lexicon_from_path_or_flag(self):
         self.importer(self.old, "--apply", "--lexicon", "nwl23")
         self.assertTrue(os.path.exists(os.path.join(
-            self.repo, "Aerolith/NWL23/Missed/Daily/2026/"
-            "2026-11-20-Aerolith-NWL23-Missed-Daily.txt")))
+            self.repo, "aerolith/missed/2026/2026-11-20-NWL23-Missed.txt")))
         proc = self.importer(os.path.dirname(self.old), check=False)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("--lexicon", proc.stderr)
