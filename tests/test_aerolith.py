@@ -197,8 +197,12 @@ class ProcessInboxTest(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.repo, "inbox/3.bin")))
 
 
-def run(*cmd, cwd=None, check=True, input=None):
-    proc = subprocess.run(list(cmd), cwd=cwd, input=input,
+def run(*cmd, cwd=None, check=True, input=None, env=None):
+    child_env = os.environ.copy()
+    child_env.pop(aerolith.WORD_STUDY_REPO_ENV, None)
+    if env:
+        child_env.update(env)
+    proc = subprocess.run(list(cmd), cwd=cwd, input=input, env=child_env,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           universal_newlines=True)
     if check and proc.returncode != 0:
@@ -217,13 +221,15 @@ class EndToEndTest(unittest.TestCase):
         run("git", "init", "--quiet", "--bare", "-b", "main", self.remote)
         seed = os.path.join(tmp, "seed")
         run("git", "clone", "--quiet", self.remote, seed)
-        # Copy the real scripts and config so we test what gets shipped.
+        # Copy the real scripts and seed a data repo layout.
         for rel in ("bin/aerolith.py", "bin/aerolith-submit",
-                    "bin/process-inbox", "bin/import-legacy", "config",
-                    ".gitignore", "inbox/.gitkeep"):
+                    "bin/process-inbox", "bin/import-legacy", ".gitignore"):
             write(os.path.join(seed, rel), read(os.path.join(ROOT, rel)))
             os.chmod(os.path.join(seed, rel),
                      os.stat(os.path.join(ROOT, rel)).st_mode)
+        write(os.path.join(seed, "config"),
+              "lexicon=CSW24\ntimezone=America/New_York\n")
+        write(os.path.join(seed, "inbox", ".gitkeep"), "")
         self.git_identity(seed)
         run("git", "add", "-A", cwd=seed)
         run("git", "commit", "--quiet", "-m", "seed", cwd=seed)
@@ -445,6 +451,20 @@ class EndToEndTest(unittest.TestCase):
         self.assertIn("aren't pushed", proc.stderr)
         self.assertEqual(read(os.path.join(self.mac, "Draft.txt")),
                          "#date 2026-11-20\nqaid\n")
+
+    def test_split_repo_via_env_var_and_flag(self):
+        # Running scripts from aerolith-tools/bin against a separate data repo via WORD_STUDY_REPO.
+        write(os.path.join(self.mac, "Draft.txt"),
+              "#date 2026-11-20\nzax\n--\naa\n")
+        run(os.path.join(BIN, "aerolith-submit"),
+            env={aerolith.WORD_STUDY_REPO_ENV: self.mac})
+        self.assertEqual(self.remote_file(M).stdout, "ZAX")
+        self.assertEqual(self.remote_file(R).stdout, "AA\nZAX")
+
+        # Running process-inbox from aerolith-tools/bin with --repo against self.action.
+        self.phone_submit("split.txt", "#date 2026-11-20\nqaid\n")
+        run(os.path.join(BIN, "process-inbox"), "--repo", self.action, "--push")
+        self.assertEqual(self.remote_file(M).stdout, "ZAX\nQAID")
 
 
 class ImportLegacyTest(unittest.TestCase):

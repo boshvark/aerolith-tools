@@ -86,7 +86,12 @@ def main() -> int:
                         help="only check the draft; don't submit")
     parser.add_argument("--reveal", action="store_true",
                         help="show the updated lists in Finder")
-    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--repo",
+        default=aerolith.default_repo(REPO),
+        help="path to the word-study data repo (default: $%s)"
+        % aerolith.WORD_STUDY_REPO_ENV,
+    )
     args = parser.parse_args()
 
     draft = args.file or os.path.join(args.repo, DRAFT)

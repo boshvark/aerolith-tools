@@ -79,7 +79,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print which list file(s) would be uploaded without contacting Aerolith.",
     )
-    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--repo",
+        default=aerolith.default_repo(REPO),
+        help="Path to the word-study data repo (default: $%s)."
+        % aerolith.WORD_STUDY_REPO_ENV,
+    )
     return parser
 
 

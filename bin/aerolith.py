@@ -39,7 +39,18 @@ except ImportError:  # pragma: no cover - Python < 3.9
 INBOX_DIR = "inbox"
 LISTS_DIR = "Aerolith"
 CONFIG_FILE = "config"
+WORD_STUDY_REPO_ENV = "WORD_STUDY_REPO"
 DEFAULT_CONFIG = {"lexicon": "CSW24", "timezone": "America/New_York"}
+
+
+def default_repo(fallback: Optional[str] = None) -> str:
+    """Returns the word-study repo path from WORD_STUDY_REPO, or fallback."""
+    env_path = os.environ.get(WORD_STUDY_REPO_ENV, "").strip()
+    if env_path:
+        return os.path.abspath(os.path.expanduser(env_path))
+    if fallback is not None:
+        return os.path.abspath(os.path.expanduser(fallback))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 _INVISIBLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\u2060\ufeff"))
 _SEPARATOR_RE = re.compile(r"[-\u2010-\u2015\u2212]+")

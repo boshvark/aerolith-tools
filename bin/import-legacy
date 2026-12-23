@@ -63,7 +63,12 @@ def main() -> int:
     parser.add_argument("--lexicon", help="lexicon for all given directories")
     parser.add_argument("--apply", action="store_true",
                         help="write files (default: preview only)")
-    parser.add_argument("--repo", default=REPO, help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--repo",
+        default=aerolith.default_repo(REPO),
+        help="path to the word-study data repo (default: $%s)"
+        % aerolith.WORD_STUDY_REPO_ENV,
+    )
     args = parser.parse_args()
 
     counts = {"new": 0, "same": 0, "conflict": 0, "ignored": 0}
